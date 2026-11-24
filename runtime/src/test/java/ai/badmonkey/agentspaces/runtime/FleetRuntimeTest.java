@@ -53,6 +53,47 @@ class FleetRuntimeTest {
         }
     }
 
+    /**
+     * srad/agentspaces-event-loop.md EL-C-06, EL-T-12, EL-T-13: a time source given to the builder is the node's too
+     * (the Groovy Fleet DSL's {@code clock} reaches the node through this), and the card refresh is a one-shot on it,
+     * re-armed after each run, so virtual time drives it with no real wait.
+     */
+    @Test
+    @Timeout(60)
+    void aVirtualClockIsTheNodesAndDrivesTheCardRefresh() {
+        ai.badmonkey.agentspaces.test.VirtualTime virtual = ai.badmonkey.agentspaces.test.VirtualTime.create();
+        java.util.concurrent.atomic.AtomicInteger refreshes = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.Map<String, Object> props = new java.util.HashMap<>(Fleets.fleet(Fleets.freePort(), 0));
+        props.put("agentspaces.card-refresh-millis", "60000");
+        try (FleetRuntime runtime = FleetRuntime.builder(PropertiesLoader.flat(props)).clock(virtual)
+                .participant(new FleetParticipant() {
+                    @Override
+                    public void start() {
+                    }
+
+                    @Override
+                    public void refresh() {
+                        refreshes.incrementAndGet();
+                    }
+
+                    @Override
+                    public void stop() {
+                    }
+                }).start()) {
+            assertThat(runtime.node().time()).isSameAs(virtual);
+            assertThat(runtime.loopHealth().state()).isNotEqualTo(ai.badmonkey.agentspaces.peering.node.NodeLoop.HealthState.DOWN);
+            virtual.advance(Duration.ofSeconds(59));
+            assertThat(refreshes.get()).isZero();
+            virtual.advance(Duration.ofSeconds(1));
+            assertThat(refreshes.get()).isEqualTo(1);
+            virtual.advance(Duration.ofMinutes(2));
+            assertThat(refreshes.get()).isEqualTo(3);
+        }
+        int afterClose = refreshes.get();
+        virtual.advance(Duration.ofMinutes(5));
+        assertThat(refreshes.get()).isEqualTo(afterClose); // the one-shot was cancelled, not left to run
+    }
+
     @Test
     @Timeout(120)
     void twoRuntimesJoinOneGroupAndABoundWorkerServesTheOther() {

@@ -31,3 +31,18 @@ only from an issuer the authorizer permits `MODEL_SERVE` for the model.
 A renewed lease keeps a task; it does not make execution exactly-once: a
 worker can finish a side effect and die before completing, and the retry
 repeats it, so give consequential tools an idempotency key and check it.
+
+## Time, refresh and loop health (0.7.0)
+
+- **One time source.** `FleetRuntime.builder(...).clock(timeSource)` is the node's clock too when it is a
+  `TimeSource`. In a test, pass `VirtualTime.create()` and move protocol time with `advance(..)`. A plain
+  `InstantSource` stays the facade's only, and the node keeps the system's.
+- **Card refresh.** A one-shot on the node's time source every `agentspaces.card-refresh-millis`, re-armed after
+  each run. It is not a fixed-rate timer, so a slow refresh never stacks.
+- **Loop health.** `runtime.loopHealth()` and `runtime.onLoopHealth(listener)` report the watchdog's judgement (OK,
+  DEGRADED, DOWN). A host with no liveness probe sets `agentspaces.watchdog.escalation: exit`.
+- **Usage and tool clocks.** `FleetContext.time()` is the node's time source; usage stamps and the tool catalogue's
+  cache read it.
+- **Expert overrides.** `agentspaces.ttl.expert-overrides[agentspaces.relay.path-ttl]: reason`, the nested form an
+  environment produces, and a YAML map with a dotted key all bind to the same flat key.
+

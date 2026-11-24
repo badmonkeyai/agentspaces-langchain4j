@@ -39,7 +39,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
 
 /**
  * A peer in plain Java from the same {@code agentspaces.*} configuration the
@@ -79,7 +78,7 @@ public final class FleetRuntime implements AutoCloseable {
     private final Authorizer authorizer;
     private final FleetScheduler scheduler;
     private final List<FleetParticipant> participants = new CopyOnWriteArrayList<>();
-    private ScheduledFuture<?> refresher;
+    private ai.badmonkey.agentspaces.common.time.TimeSource.Scheduled refresher;
     private volatile boolean running;
     private boolean closed;
 
@@ -90,7 +89,9 @@ public final class FleetRuntime implements AutoCloseable {
         wiring.pieceStores(group -> stores.getOrDefault(group, List.of()));
         this.clock = builder.clock != null ? builder.clock : wiring.agentSpacesClock();
         this.identity = builder.identity != null ? builder.identity : wiring.agentSpacesIdentity(properties);
-        this.node = wiring.agentSpacesNode(properties, identity);
+        // the one time source (srad/agentspaces-event-loop.md EL-C-06): a TimeSource given to the builder, such as
+        // VirtualTime, is the node's too, as under Spring and Micronaut; a plain InstantSource stays the facade's only
+        this.node = wiring.buildNode(properties, identity, List.of(), List.of(), List.of(), null, clock);
         this.authorizers = wiring.agentSpacesAuthorizers(properties, identity, clock);
         this.embedder = builder.embedder != null ? builder.embedder : wiring.agentSpacesEmbedder();
         this.agentIdentities = wiring.agentSpacesAgentIdentities(properties, identity, clock);
@@ -104,8 +105,9 @@ public final class FleetRuntime implements AutoCloseable {
         // here, so a peer that sets the key runs the gate rather than silently going without it (a side finding of the
         // PDT second-swap ticket, 2026-11-17)
         this.gates = properties.getRules().isGate() ? new Gates() : null;
-        this.scheduler = builder.scheduler != null ? FleetScheduler.over(builder.scheduler)
-                : FleetScheduler.virtual("agentspaces-runtime-");
+        // §10.35, I-06: the participants' periodic work runs as one-shots on the node's time source
+        this.scheduler = (builder.scheduler != null ? FleetScheduler.over(builder.scheduler)
+                : FleetScheduler.virtual("agentspaces-runtime-")).withTime(node.time());
         this.participants.addAll(builder.participants);
     }
 
@@ -133,9 +135,8 @@ public final class FleetRuntime implements AutoCloseable {
                 participant.start();
                 started.add(participant);
             }
-            Duration cardRefresh = Duration.ofMillis(properties.getCardRefreshMillis());
-            refresher = scheduler.scheduleAtFixedRate(cardRefresh, cardRefresh, this::refresh);
             running = true;
+            armRefresh();
         } catch (RuntimeException e) {
             // Nothing holds a reference to a runtime that failed to start: release it all here.
             Collections.reverse(started);
@@ -167,7 +168,25 @@ public final class FleetRuntime implements AutoCloseable {
         }
     }
 
-    /** One refresh tick: cards, participants, then the token hook; none may kill the schedule. */
+    /**
+     * Arms one card refresh as a one-shot on the node's time source, re-armed after each run, as the starter's
+     * lifecycle does (srad/agentspaces-event-loop.md EL-T-12, EL-T-13): no fixed-rate timer, a slow refresh never
+     * stacks, and {@code VirtualTime} drives it.
+     */
+    private synchronized void armRefresh() {
+        if (!running) {
+            return;
+        }
+        refresher = node.time().schedule(Duration.ofMillis(properties.getCardRefreshMillis()), () -> {
+            try {
+                refresh();
+            } finally {
+                armRefresh();
+            }
+        });
+    }
+
+    /** One refresh: cards, participants, then the token hook; none may kill the schedule. */
     void refresh() {
         try {
             spaces.refreshCards();
@@ -310,6 +329,27 @@ public final class FleetRuntime implements AutoCloseable {
         return node;
     }
 
+    /**
+     * The node loop's health as its watchdog judges it (srad/agentspaces-event-loop.md EL-H-08): OK, DEGRADED, or DOWN
+     * after the watchdog escalated. A host with a liveness probe reports DOWN as not live, as the starter's
+     * {@code LoopLiveness} does; a host with none sets {@code agentspaces.watchdog.escalation: exit} so a broken loop
+     * ends the process and its supervisor restarts it.
+     *
+     * @return the current health
+     */
+    public ai.badmonkey.agentspaces.peering.node.NodeLoop.Health loopHealth() {
+        return node.loopHealth();
+    }
+
+    /**
+     * Calls the listener on every change of the loop's health, for a host's own liveness surface.
+     *
+     * @param listener the listener; it runs on the watchdog's thread and must not block
+     */
+    public void onLoopHealth(java.util.function.Consumer<ai.badmonkey.agentspaces.peering.node.NodeLoop.Health> listener) {
+        node.onLoopHealth(listener);
+    }
+
     public PeerIdentity identity() {
         return identity;
     }
@@ -353,7 +393,7 @@ public final class FleetRuntime implements AutoCloseable {
         boolean wasRunning = running;
         running = false;
         if (refresher != null) {
-            refresher.cancel(false);
+            refresher.cancel();
             refresher = null;
         }
         if (wasRunning) {

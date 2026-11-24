@@ -369,7 +369,7 @@ class AnnotationPassthroughTest {
 
     @AgentSpec(name = "supervisor", description = "Reports settled estimates", goals = {"report"})
     public static class Supervisor {
-        @OnEstimate(prefix = "backlog", settleTicks = 3, tolerance = 0.01, resultSpace = "readings")
+        @OnEstimate(prefix = "backlog", settle = "PT3S", tolerance = 0.01, resultSpace = "readings")
         public Report report(PushSumAggregate.Estimate estimate) {
             return new Report(estimate.epochId(), estimate.value(), estimate.ticks());
         }

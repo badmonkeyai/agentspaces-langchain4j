@@ -57,6 +57,31 @@ class PropertiesLoaderTest {
         assertThat(p.getCapabilities().isVote()).isTrue();
     }
 
+    /**
+     * srad/agentspaces-event-loop.md EL-E-04, audit I-09: an expert override names a property, a key with dots. The
+     * bracketed form (Spring's), the form an environment nests on dots (Micronaut's), and a YAML map with a dotted key
+     * all bind to the one flat key the TTL floor matches.
+     */
+    @Test
+    void expertOverrideKeysWithDotsBindFlatInEveryShape() {
+        AgentSpacesProperties bracketed = PropertiesLoader.flat(java.util.Map.of(
+                "agentspaces.ttl.expert-overrides[agentspaces.relay.path-ttl]", "a lab LAN, paths churn fast",
+                "agentspaces.ttl.strict", "true"));
+        assertThat(bracketed.getTtl().getExpertOverrides())
+                .containsExactly(java.util.Map.entry("agentspaces.relay.path-ttl", "a lab LAN, paths churn fast"));
+        assertThat(bracketed.getTtl().isStrict()).isTrue();
+
+        AgentSpacesProperties nested = PropertiesLoader.flat(java.util.Map.of(
+                "agentspaces.ttl.expert-overrides.agentspaces.relay.path-ttl", "nested by the environment"));
+        assertThat(nested.getTtl().getExpertOverrides())
+                .containsExactly(java.util.Map.entry("agentspaces.relay.path-ttl", "nested by the environment"));
+
+        AgentSpacesProperties yaml = PropertiesLoader.map(new java.util.LinkedHashMap<>(java.util.Map.of("ttl",
+                java.util.Map.of("expert-overrides", java.util.Map.of("agentspaces.relay.path-ttl", "one YAML key")))));
+        assertThat(yaml.getTtl().getExpertOverrides())
+                .containsExactly(java.util.Map.entry("agentspaces.relay.path-ttl", "one YAML key"));
+    }
+
     @Test
     void bindsDurationsInIsoAndShortForms() {
         AgentSpacesProperties p = PropertiesLoader.map(Map.of(

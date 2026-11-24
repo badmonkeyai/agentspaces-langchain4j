@@ -51,7 +51,6 @@ import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import org.slf4j.LoggerFactory;
 
-import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -127,7 +126,8 @@ public final class LangChain4jFleet {
             this.usage = new FleetUsage(
                     b.usage.metricsSpace().isBlank() ? null
                             : fleet.requiredSpace(b.usage.metricsSpace(), "agentspaces.langchain4j.usage.metrics-space"),
-                    b.usage.entryLease(), b.usage.publishInterval(), Clock.systemUTC());
+                    b.usage.entryLease(), b.usage.publishInterval(),
+                    fleet.time().withZone(java.time.ZoneOffset.UTC)); // the node's time source (EL-C-06)
             UsageSink sink = b.usageSink != null ? b.usageSink : usage;
             this.usageListener = new FleetUsageListener(sink, fleet.peerId().value());
             this.usagePublisher = new FleetUsagePublisher(usage, scheduler, b.usage.publishInterval());

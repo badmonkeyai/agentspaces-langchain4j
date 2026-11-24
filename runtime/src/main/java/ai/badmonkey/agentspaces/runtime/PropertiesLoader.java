@@ -105,7 +105,7 @@ public final class PropertiesLoader {
     public static AgentSpacesProperties map(Map<String, Object> tree) {
         Objects.requireNonNull(tree, "tree");
         @SuppressWarnings("unchecked")
-        Map<String, Object> cleaned = (Map<String, Object>) withoutIndexedKeys(tree);
+        Map<String, Object> cleaned = (Map<String, Object>) withoutIndexedKeys(withFlatMapKeys(tree));
         cleaned.remove("enabled");
         cleaned.remove("langchain4j");
         cleaned.remove("tools");
@@ -134,15 +134,29 @@ public final class PropertiesLoader {
         for (Map.Entry<String, ?> entry : new TreeMap<>(flat).entrySet()) {
             String fullKey = entry.getKey();
             String key = fullKey.startsWith("agentspaces.") ? fullKey.substring("agentspaces.".length()) : fullKey;
-            String[] parts = key.split("\\.");
+            List<String> parts = splitKey(key);
             Map<String, Object> node = root;
-            for (int i = 0; i < parts.length; i++) {
-                String part = parts[i];
+            for (int i = 0; i < parts.size(); i++) {
+                String part = parts.get(i);
                 int bracket = part.indexOf('[');
                 String name = bracket < 0 ? part : part.substring(0, bracket);
-                Integer index = bracket < 0 ? null
-                        : Integer.parseInt(part.substring(bracket + 1, part.length() - 1));
-                boolean last = i == parts.length - 1;
+                String inBrackets = bracket < 0 ? null : part.substring(bracket + 1, part.length() - 1);
+                if (inBrackets != null && !inBrackets.chars().allMatch(Character::isDigit)) {
+                    // a map key in brackets, Spring's form for a key with dots: expert-overrides[agentspaces.x.y]
+                    Object held = node.get(name);
+                    if (held != null && !(held instanceof Map)) {
+                        throw new IllegalArgumentException("'" + fullKey + "' is both a value and a section");
+                    }
+                    Map<String, Object> keyed = (Map<String, Object>) node.computeIfAbsent(name, k -> new LinkedHashMap<>());
+                    if (i == parts.size() - 1) {
+                        keyed.put(inBrackets, entry.getValue());
+                        break;
+                    }
+                    node = (Map<String, Object>) keyed.computeIfAbsent(inBrackets, k -> new LinkedHashMap<>());
+                    continue;
+                }
+                Integer index = inBrackets == null ? null : Integer.parseInt(inBrackets);
+                boolean last = i == parts.size() - 1;
                 Object existing = node.get(name);
                 if (index == null) {
                     if (last) {
@@ -179,6 +193,65 @@ public final class PropertiesLoader {
         }
         rejectGaps(root, "agentspaces");
         return root;
+    }
+
+    /** Splits a flat key on its dots, except the dots inside a bracketed map key. */
+    private static List<String> splitKey(String key) {
+        List<String> parts = new ArrayList<>();
+        StringBuilder part = new StringBuilder();
+        int depth = 0;
+        for (int i = 0; i < key.length(); i++) {
+            char c = key.charAt(i);
+            if (c == '[') {
+                depth++;
+            } else if (c == ']') {
+                depth--;
+            }
+            if (c == '.' && depth == 0) {
+                parts.add(part.toString());
+                part.setLength(0);
+            } else {
+                part.append(c);
+            }
+        }
+        parts.add(part.toString());
+        return parts;
+    }
+
+    /**
+     * The maps whose keys are themselves property names ({@code ttl.expert-overrides}, srad/agentspaces-event-loop.md
+     * EL-E-04) arrive in three shapes: bracketed ({@code [agentspaces.relay.path-ttl]}, Spring's form), split into
+     * nested maps by an environment that nests on dots (Micronaut's), or as one dotted key (YAML). Each becomes one
+     * flat dotted key, as Spring binds it, so the TTL floor matches the override in every host.
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> withFlatMapKeys(Map<String, Object> tree) {
+        if (!(tree.get("ttl") instanceof Map<?, ?> ttl) || !(ttl.get("expert-overrides") instanceof Map<?, ?> overrides)) {
+            return tree;
+        }
+        Map<String, Object> flat = new LinkedHashMap<>();
+        flatten("", (Map<String, Object>) overrides, flat);
+        Map<String, Object> ttlCopy = new LinkedHashMap<>((Map<String, Object>) ttl);
+        ttlCopy.put("expert-overrides", flat);
+        Map<String, Object> copy = new LinkedHashMap<>(tree);
+        copy.put("ttl", ttlCopy);
+        return copy;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void flatten(String prefix, Map<String, Object> map, Map<String, Object> into) {
+        for (Map.Entry<String, Object> e : map.entrySet()) {
+            String key = String.valueOf(e.getKey());
+            if (key.startsWith("[") && key.endsWith("]")) {
+                key = key.substring(1, key.length() - 1);
+            }
+            String full = prefix.isEmpty() ? key : prefix + "." + key;
+            if (e.getValue() instanceof Map<?, ?> nested) {
+                flatten(full, (Map<String, Object>) nested, into);
+            } else {
+                into.put(full, e.getValue());
+            }
+        }
     }
 
     @SuppressWarnings("unchecked")

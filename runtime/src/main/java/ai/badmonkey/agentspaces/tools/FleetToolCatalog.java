@@ -77,7 +77,7 @@ public class FleetToolCatalog implements FleetParticipant {
                 all.add(FleetAction.of(action));
             }
             return all;
-        }, settings, filter, naming, scheduler, Clock.systemUTC());
+        }, settings, filter, naming, scheduler, fleet.time().withZone(java.time.ZoneOffset.UTC)); // EL-C-06
     }
 
     public FleetToolCatalog(Supplier<List<FleetAction>> actions, ToolSettings settings, FleetToolFilter filter,

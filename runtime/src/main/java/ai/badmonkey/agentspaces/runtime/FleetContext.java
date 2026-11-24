@@ -76,6 +76,17 @@ public class FleetContext {
         return groupName;
     }
 
+    /**
+     * The fabric's one time source (srad/agentspaces-event-loop.md EL-C-06): the group runtime's, which is the node's,
+     * so deadlines, usage stamps and tool caches read the clock the node runs on, {@code VirtualTime} in a test.
+     *
+     * @return the time source; the system's when the group has no runtime
+     */
+    public ai.badmonkey.agentspaces.common.time.TimeSource time() {
+        ai.badmonkey.agentspaces.peering.node.GroupRuntime runtime = group().runtime();
+        return runtime != null ? runtime.time() : ai.badmonkey.agentspaces.common.time.TimeSource.system();
+    }
+
     public PeerIdentity identity() {
         return identity;
     }

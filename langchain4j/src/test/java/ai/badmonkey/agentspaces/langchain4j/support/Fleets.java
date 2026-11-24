@@ -20,7 +20,6 @@ import ai.badmonkey.agentspaces.runtime.PropertiesLoader;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.net.ServerSocket;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
@@ -32,19 +31,15 @@ public final class Fleets {
     private Fleets() {
     }
 
+    /** A free loopback port from the shared allocator, which never hands one port out twice in a run (§10.5). */
     public static int freePort() {
-        try (ServerSocket socket = new ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())) {
-            return socket.getLocalPort();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        return ai.badmonkey.agentspaces.test.Ports.free();
     }
 
     /** The it-fleet property set: one founded group, tasks, findings, and data spaces, plus extras. */
     public static Map<String, Object> fleet(int port, int seedPort, String... extraSpaces) {
         Map<String, Object> props = new HashMap<>();
         props.put("agentspaces.bind", "127.0.0.1:" + port);
-        props.put("agentspaces.tick-millis", "200");
         props.put("agentspaces.groups[0].name", "it-fleet");
         props.put("agentspaces.groups[0].founding", "langchain4j-it-fleet-v1");
         String[] spaces = {"tasks", "findings", "data"};
