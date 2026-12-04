@@ -18,7 +18,8 @@ TypeScript ones for a Java coordinator's tasks; and `MemoryAndWireTest`
 reads the golden vectors the Spring AI and Micronaut model services share.
 
 `mvn install` builds and tests both modules; `-Pexamples` adds the example;
-`-Plangchain4j-1.22` verifies against the current LangChain4j release (the
-default is 1.20.0, the line the Micronaut 5.2 platform resolves, so the
-Micronaut adapter runs the same bytes). The Micronaut bridge,
+the default LangChain4j is 1.24.1 (decision models and `DecisionScoringModel`,
+which fleet scoring and the decision-rerank example use);
+`-Plangchain4j-1.20` verifies against 1.20.0, the line the Micronaut 5.2
+platform resolves. The Micronaut bridge,
 `agentspaces-micronaut-langchain4j`, is wiring over this library.

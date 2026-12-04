@@ -41,7 +41,7 @@ import java.util.TreeMap;
 /**
  * Reads the {@code agentspaces.*} configuration the Spring Boot starter and
  * the Micronaut library read, from YAML, a nested map, or flat dotted keys,
- * into the starter's {@link AgentSpacesProperties}: kebab-case keys to the
+ * into {@link RuntimeProperties}, which extends the starter's {@link AgentSpacesProperties}: kebab-case keys to the
  * POJO's camel-case setters, lists of maps to the nested group and space
  * definitions, durations in ISO-8601 ({@code PT5M}) or the short form
  * ({@code 5m}, {@code 250ms}, {@code 2h}, {@code 1d}). Unknown keys fail,
@@ -111,7 +111,7 @@ public final class PropertiesLoader {
         cleaned.remove("tools");
         cleaned.remove("runtime");
         cleaned.remove("micronaut");
-        return mapper().convertValue(cleaned, AgentSpacesProperties.class);
+        return mapper().convertValue(cleaned, RuntimeProperties.class);
     }
 
     /**

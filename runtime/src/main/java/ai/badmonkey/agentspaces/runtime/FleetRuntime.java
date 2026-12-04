@@ -26,7 +26,12 @@ import ai.badmonkey.agentspaces.peering.node.PeerNode;
 import ai.badmonkey.agentspaces.spring.AgentSpacesAutoConfiguration;
 import ai.badmonkey.agentspaces.spring.AgentSpacesProperties;
 import ai.badmonkey.agentspaces.spring.Authorizers;
-import ai.badmonkey.agentspaces.spring.BootstrapChainFactory;
+import ai.badmonkey.agentspaces.peering.bootstrap.BootstrapChainFactory;
+import ai.badmonkey.agentspaces.api.spi.BeaconLocator;
+import ai.badmonkey.agentspaces.bootstrap.chain.BootstrapTree;
+import ai.badmonkey.agentspaces.bootstrap.chain.ChainComposer;
+import ai.badmonkey.agentspaces.bootstrap.DnsResolver;
+import ai.badmonkey.agentspaces.bootstrap.JndiDnsResolver;
 import ai.badmonkey.agentspaces.spring.Pdts;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -84,6 +89,15 @@ public final class FleetRuntime implements AutoCloseable {
 
     private FleetRuntime(Builder builder) {
         this.properties = builder.properties;
+        // Validate composition before allocating a node or joining any group.
+        BootstrapTree bootstrap = RuntimeProperties.bootstrapTree(properties);
+        BootstrapChainFactory chains = builder.chains != null ? builder.chains
+                : bootstrap.isEmpty() && builder.dnsResolver == null ? BootstrapChainFactory.defaults()
+                : ChainComposer.factory(bootstrap.getBootstrap(), bootstrap.groupSettings(),
+                        builder.dnsResolver != null ? builder.dnsResolver : new JndiDnsResolver());
+        if (builder.chains != null && !bootstrap.isEmpty()) {
+            LOG.info("Explicit bootstrapChainFactory overrides bootstrap property composition");
+        }
         AgentSpacesAutoConfiguration wiring = new AgentSpacesAutoConfiguration();
         java.util.Map<String, List<ai.badmonkey.agentspaces.content.PieceStore>> stores = java.util.Map.copyOf(builder.pieceStores);
         wiring.pieceStores(group -> stores.getOrDefault(group, List.of()));
@@ -98,8 +112,14 @@ public final class FleetRuntime implements AutoCloseable {
         // srad/agentspaces-pdt.md PD-C-07, PD-C-09: the holder the wiring registers each group's
         // Pdt facade with when agentspaces.pdt.enabled is true, so a group context can hand it out.
         this.pdts = new Pdts();
-        this.spaces = wiring.agentSpacesWithRegistry(properties, node, identity, authorizers, embedder, clock,
-                agentIdentities, builder.schemaRegistry, List.of(), BootstrapChainFactory.defaults(), pdts);
+        try {
+            this.spaces = wiring.agentSpacesWithRegistry(properties, node, identity, authorizers, embedder, clock,
+                    agentIdentities, builder.schemaRegistry, List.copyOf(builder.locators),
+                    ai.badmonkey.agentspaces.spring.BootstrapChainFactory.of(chains), pdts);
+        } catch (RuntimeException | Error failure) {
+            node.close();
+            throw failure;
+        }
         this.authorizer = wiring.agentSpacesAuthorizer(authorizers, spaces);
         // agentspaces.rules.gate: the starter builds the constraint gate as a bean; without Spring the runtime builds it
         // here, so a peer that sets the key runs the gate rather than silently going without it (a side finding of the
@@ -414,6 +434,9 @@ public final class FleetRuntime implements AutoCloseable {
     public static final class Builder {
         private final AgentSpacesProperties properties;
         private final List<FleetParticipant> participants = new ArrayList<>();
+        private final List<BeaconLocator> locators = new ArrayList<>();
+        private BootstrapChainFactory chains;
+        private DnsResolver dnsResolver;
         private Embedder embedder;
         private SchemaRegistry schemaRegistry;
         private ScheduledExecutorService scheduler;
@@ -424,6 +447,24 @@ public final class FleetRuntime implements AutoCloseable {
 
         private Builder(AgentSpacesProperties properties) {
             this.properties = Objects.requireNonNull(properties, "properties");
+        }
+
+        /** Adds a locator, in registration order; the core filters it by group. */
+        public Builder locator(BeaconLocator locator) {
+            locators.add(Objects.requireNonNull(locator, "locator"));
+            return this;
+        }
+
+        /** Overrides property composition using the framework-neutral peering SPI. */
+        public Builder bootstrapChainFactory(BootstrapChainFactory factory) {
+            this.chains = Objects.requireNonNull(factory, "factory");
+            return this;
+        }
+
+        /** Overrides DNS resolution for property-built locators and seed-name expansion. */
+        public Builder dnsResolver(DnsResolver resolver) {
+            this.dnsResolver = Objects.requireNonNull(resolver, "resolver");
+            return this;
         }
 
         /** The embedder semantic discovery ranks with; the hashing default otherwise. */

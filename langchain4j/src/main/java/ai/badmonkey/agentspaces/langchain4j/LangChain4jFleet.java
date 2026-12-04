@@ -28,6 +28,8 @@ import ai.badmonkey.agentspaces.langchain4j.model.ModelRequestRouter;
 import ai.badmonkey.agentspaces.langchain4j.model.ModelServer;
 import ai.badmonkey.agentspaces.langchain4j.model.StreamChunkingPolicy;
 import ai.badmonkey.agentspaces.langchain4j.model.StreamRestartPolicy;
+import ai.badmonkey.agentspaces.langchain4j.scoring.FleetScoringModel;
+import ai.badmonkey.agentspaces.langchain4j.scoring.ScoringServer;
 import ai.badmonkey.agentspaces.langchain4j.tools.FleetCapabilityTools;
 import ai.badmonkey.agentspaces.langchain4j.tools.FleetDiscoveryTools;
 import ai.badmonkey.agentspaces.langchain4j.tools.FleetToolProvider;
@@ -49,10 +51,12 @@ import ai.badmonkey.agentspaces.tools.ToolSettings;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.embedding.EmbeddingModel;
+import dev.langchain4j.model.scoring.ScoringModel;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -298,6 +302,46 @@ public final class LangChain4jFleet {
     /** One model served under one name. */
     public ModelServer modelServer(String modelName, ChatModel model) {
         return modelServer(ModelCatalog.of(modelName, model));
+    }
+
+    /**
+     * A LangChain4j {@code ScoringModel} whose scorer runs on another peer:
+     * hand it to a {@code ReRankingContentAggregator} and reranking runs
+     * wherever the reranker and its credentials live. Batches go out at once;
+     * each tries {@code settings.models()} in order and falls back on an
+     * error, a timeout, or a model nobody offers.
+     *
+     * @param space    the scoring space, shared with the {@link ScoringServer}s
+     * @param settings the models in fallback order, the timeout, the batch size
+     */
+    public FleetScoringModel scoringModel(String space, FleetScoringModel.Settings settings) {
+        return new FleetScoringModel(fleet.requiredSpace(space, "the scoring space"), fleet.authorizer(),
+                fleet.peerId().value(), settings);
+    }
+
+    /**
+     * A scoring server over this peer's scoring models, keyed by fleet name,
+     * started with the runtime (or returned for the host to start). Warns when
+     * the peer lacks {@code MODEL_SERVE} for a model, since callers would
+     * ignore its scores.
+     */
+    public ScoringServer scoringServer(String space, Map<String, ScoringModel> models, ScoringServer.Settings settings) {
+        for (String model : models.keySet()) {
+            if (!fleet.authorizer().permits(fleet.peerId(), Authorizer.Operation.MODEL_SERVE, model)) {
+                LoggerFactory.getLogger(ScoringServer.class).warn("this peer is not permitted MODEL_SERVE for '{}';"
+                        + " callers will ignore its scores (agentspaces.security.grants.model-serve)", model);
+            }
+        }
+        ScoringServer built = new ScoringServer(fleet.requiredSpace(space, "the scoring space"), models, scheduler,
+                fleet.peerId().value(), settings);
+        participants.add(built);
+        registrar.accept(built);
+        return built;
+    }
+
+    /** One scoring model served under one name, with the default settings. */
+    public ScoringServer scoringServer(String space, String modelName, ScoringModel model) {
+        return scoringServer(space, Map.of(modelName, model), ScoringServer.Settings.defaults());
     }
 
     /** The usage sink that holds this peer's counts and sums the fleet's per-peer totals; present when usage was enabled. */

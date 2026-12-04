@@ -2,6 +2,14 @@
 
 What changed in the plain-Java runtime and the LangChain4j integration, newest first. The Java core's history is in `docs/dvit/CHANGELOG.md` of the AgentSpaces workspace.
 
+## Unreleased
+
+The build reads 0.8.0-SNAPSHOT.
+
+- LangChain4j 1.24.1 (decision models, `DecisionScoringModel`). The `langchain4j-1.20` profile verifies the 1.20 line the Micronaut 5.2 platform resolves; the old `langchain4j-1.22` profile is gone.
+- Fleet scoring: `FleetScoringModel` is a LangChain4j `ScoringModel` whose scorer runs on another peer, for `ReRankingContentAggregator`. Batches of `maxSegmentsPerRequest` go out at once; each batch tries an ordered model list and falls back on an error, a timeout, or a model no peer offers. `ScoringServer` serves any `ScoringModel` under a fleet name with a renewed take lease and a standing `ScoringOffer`. `LangChain4jFleet.scoringModel(...)` and `scoringServer(...)`. Example: `agentspaces-example-apps/decision-rerank`.
+- Bootstrap parity: global/per-group bootstrap configuration uses the shared framework-free chain, with custom locator/factory/DNS injection and core-managed recovery.
+
 ## 0.7.0 (released 2026-11-28)
 
 Released to Maven Central on 2026-11-28. Work since the 0.6.0 release; the build reads 0.7.0.

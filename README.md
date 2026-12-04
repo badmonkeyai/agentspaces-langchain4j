@@ -118,6 +118,7 @@ The [documents](docs/README.md) add the rest: fleet tools as a LangChain4j `Tool
 - `FleetRuntime`: a peer from the same `agentspaces.*` configuration the Spring starter reads, with no framework on the class path.
 - The fleet's agent cards as a LangChain4j `ToolProvider`; a take's lease renewed on every model round trip.
 - Chat memory in a replicated space, model access as a fleet service, and real embeddings for semantic discovery.
+- Reranking as a fleet service (0.8.0): `FleetScoringModel` drops into `ReRankingContentAggregator` and reaches a scorer on another peer, with fallback; the `decision-rerank` example in agentspaces-example-apps serves Gemini's `gemini-decision-1` that way.
 - The wire records are shared with Spring AI and Micronaut, so a plain-Java orchestrator calls a model a Spring peer serves.
 - Java 21; LangChain4j 1.x.
 

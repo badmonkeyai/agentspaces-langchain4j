@@ -22,7 +22,7 @@
 
   <groupId>ai.badmonkey.agentspaces</groupId>
   <artifactId>agentspaces-langchain4j-parent</artifactId>
-  <version>0.7.0</version>
+  <version>0.8.0-SNAPSHOT</version>
   <packaging>pom</packaging>
   <name>AgentSpaces LangChain4j :: Parent</name>
   <description>
@@ -84,11 +84,11 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
-    <agentspaces.version>0.7.0</agentspaces.version>
-    <!-- The LangChain4j line the Micronaut 5.2 platform resolves, so the Micronaut
-         adapter runs the same bytes; the langchain4j-1.22 profile verifies the
-         current release. -->
-    <langchain4j.version>1.20.0</langchain4j.version>
+    <agentspaces.version>0.8.0-SNAPSHOT</agentspaces.version>
+    <!-- 1.24 brings decision models and DecisionScoringModel (fleet scoring, the
+         decision-rerank example). The langchain4j-1.20 profile verifies the line
+         the Micronaut 5.2 platform resolves. -->
+    <langchain4j.version>1.24.1</langchain4j.version>
     <!-- Jackson 2 from the AgentSpaces BOM (CBOR codec, golden vectors). -->
     <jackson.version>2.21.7</jackson.version>
     <slf4j.version>2.0.17</slf4j.version>
@@ -276,11 +276,11 @@
         <module>examples/langchain4j-fleet</module>
       </modules>
     </profile>
-    <!-- Verify against the current LangChain4j release. -->
+    <!-- Verify against the LangChain4j line the Micronaut 5.2 platform resolves. -->
     <profile>
-      <id>langchain4j-1.22</id>
+      <id>langchain4j-1.20</id>
       <properties>
-        <langchain4j.version>1.22.0</langchain4j.version>
+        <langchain4j.version>1.20.0</langchain4j.version>
       </properties>
     </profile>
     <!-- Maven Central publication, the same shape as agentspaces-springai. -->
