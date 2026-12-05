@@ -93,5 +93,13 @@
       <artifactId>agentspaces-test-support</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- GroovyInteropTest: Groovy code on the fleet model service and the session log (Groovy's own project keeps
+         LangChain4j off its classpaths, GR-B-03, so the Groovy side of this interop is tested here). -->
+    <dependency>
+      <groupId>org.apache.groovy</groupId>
+      <artifactId>groovy</artifactId>
+      <version>6.0.0</version>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 </project>
