@@ -19,6 +19,8 @@ import ai.badmonkey.agentspaces.springai.model.wire.WireGeneration;
 import ai.badmonkey.agentspaces.springai.model.wire.WireMedia;
 import ai.badmonkey.agentspaces.springai.model.wire.WireMessage;
 import ai.badmonkey.agentspaces.springai.model.wire.WireOptions;
+import ai.badmonkey.agentspaces.springai.model.wire.WirePart;
+import ai.badmonkey.agentspaces.springai.model.wire.WirePayload;
 import ai.badmonkey.agentspaces.springai.model.wire.WireToolCall;
 import ai.badmonkey.agentspaces.springai.model.wire.WireToolDefinition;
 import ai.badmonkey.agentspaces.springai.model.wire.WireToolResponse;
@@ -77,13 +79,9 @@ public final class WireMapping {
                     List.of(), Map.of());
             case UserMessage user -> new WireMessage("user", textOf(user), List.of(), List.of(),
                     media(user.contents()), user.name() == null ? Map.of() : Map.of("name", user.name()));
-            case AiMessage ai -> new WireMessage("assistant", ai.text() == null ? "" : ai.text(),
-                    ai.hasToolExecutionRequests() ? ai.toolExecutionRequests().stream()
-                            .map(r -> new WireToolCall(r.id(), "function", r.name(), r.arguments())).toList()
-                            : List.of(),
-                    List.of(), List.of(), Map.of());
+            case AiMessage ai -> assistant(ai);
             case ToolExecutionResultMessage tool -> new WireMessage("tool", null, List.of(),
-                    List.of(new WireToolResponse(tool.id(), tool.toolName(), tool.text())), List.of(), Map.of());
+                    List.of(toolResponse(tool)), List.of(), Map.of());
             default -> new WireMessage(message.type().name().toLowerCase(), String.valueOf(message),
                     List.of(), List.of(), List.of(), Map.of());
         };
@@ -98,12 +96,13 @@ public final class WireMapping {
                     builder.toolExecutionRequests(message.toolCalls().stream().map(c -> ToolExecutionRequest.builder()
                             .id(c.id()).name(c.name()).arguments(c.arguments()).build()).toList());
                 }
+                reasoning(builder, message.parts());
                 yield builder.build();
             }
             case "tool" -> {
                 WireToolResponse response = message.toolResponses().isEmpty()
                         ? new WireToolResponse(null, "", text(message)) : message.toolResponses().get(0);
-                yield ToolExecutionResultMessage.from(response.id(), response.name(), response.responseData());
+                yield toolResult(response);
             }
             default -> {
                 if (message.media().isEmpty()) {
@@ -117,6 +116,146 @@ public final class WireMapping {
                 yield UserMessage.from(contents);
             }
         };
+    }
+
+    // ---------------------------------------------------------------- message parts (spring-ai-2.md §10.3)
+
+    /**
+     * The attribute key prefix under which a LangChain4j message keeps a reasoning part's opaque provider payload it has
+     * no field for, as {@code agentspaces.payload.<provider>.<kind>}: a LangChain4j peer that only stores and forwards
+     * returns it intact to a Spring peer.
+     */
+    public static final String PAYLOAD_PREFIX = "agentspaces.payload.";
+
+    /** The attribute key of a reasoning part's summary. */
+    public static final String SUMMARY = "agentspaces.reasoning.summary";
+
+    /**
+     * An assistant message: as before when it has no thinking and no attributes; otherwise its reasoning, text and
+     * tool calls also travel as parts, in that order, as the Spring module writes them.
+     */
+    private static WireMessage assistant(AiMessage ai) {
+        String text = ai.text() == null ? "" : ai.text();
+        List<WireToolCall> calls = ai.hasToolExecutionRequests() ? ai.toolExecutionRequests().stream()
+                .map(r -> new WireToolCall(r.id(), "function", r.name(), r.arguments())).toList() : List.of();
+        Map<String, Object> attributes = ai.attributes() == null ? Map.of() : ai.attributes();
+        boolean thinking = ai.thinking() != null && !ai.thinking().isEmpty();
+        if (!thinking && attributes.isEmpty()) {
+            return new WireMessage("assistant", text, calls, List.of(), List.of(), Map.of());
+        }
+        WirePayload payload = null;
+        String summary = null;
+        Map<String, String> plain = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : attributes.entrySet()) {
+            String key = entry.getKey();
+            String value = stringOf(entry.getValue());
+            if (key.startsWith(PAYLOAD_PREFIX)) {
+                String[] providerKind = key.substring(PAYLOAD_PREFIX.length()).split("\\.", 2);
+                if (providerKind.length == 2 && payload == null) {
+                    payload = new WirePayload(providerKind[0], providerKind[1], value);
+                }
+            } else if (key.equals(SUMMARY)) {
+                summary = value;
+            } else {
+                plain.put(key, value);
+            }
+        }
+        List<WirePart> parts = new ArrayList<>();
+        parts.add(new WirePart(WirePart.REASONING, thinking ? ai.thinking() : null, summary, null, null, null, payload,
+                plain, null, null));
+        if (!text.isEmpty()) {
+            parts.add(new WirePart(WirePart.TEXT, text, null, null, null, null, null, Map.of(), null, null));
+        }
+        for (WireToolCall call : calls) {
+            parts.add(new WirePart(WirePart.TOOL_CALL, null, null, call, null, null, null, Map.of(), null, null));
+        }
+        return new WireMessage("assistant", text, calls, List.of(), List.of(), Map.of(), parts);
+    }
+
+    /** Reasoning parts as LangChain4j's thinking and attributes (a payload under {@link #PAYLOAD_PREFIX}). */
+    private static void reasoning(AiMessage.Builder builder, List<WirePart> parts) {
+        StringBuilder thinking = new StringBuilder();
+        Map<String, Object> attributes = new java.util.LinkedHashMap<>();
+        boolean any = false;
+        for (WirePart part : parts) {
+            if (!WirePart.REASONING.equals(part.kind())) {
+                continue;
+            }
+            any = true;
+            if (!part.text().isEmpty()) {
+                thinking.append(thinking.isEmpty() ? "" : "\n").append(part.text());
+            }
+            attributes.putAll(part.attributes());
+            if (!part.summary().isEmpty()) {
+                attributes.put(SUMMARY, part.summary());
+            }
+            if (part.payload() != null) {
+                attributes.put(PAYLOAD_PREFIX + part.payload().provider() + "." + part.payload().kind(),
+                        part.payload().data());
+            }
+        }
+        if (any) {
+            builder.thinking(thinking.isEmpty() ? null : thinking.toString()).attributes(attributes);
+        }
+    }
+
+    /** A tool result with its error flag, and its contents as parts when one text would lose something. */
+    private static WireToolResponse toolResponse(ToolExecutionResultMessage tool) {
+        List<Content> contents = tool.contents() == null ? List.of() : tool.contents();
+        boolean error = Boolean.TRUE.equals(tool.isError());
+        if (contents.isEmpty()) {
+            return new WireToolResponse(tool.id(), tool.toolName(), tool.text(), error, List.of());
+        }
+        StringBuilder data = new StringBuilder();
+        for (Content content : contents) {
+            if (content instanceof TextContent textContent) {
+                data.append(textContent.text());
+            }
+        }
+        boolean plain = contents.size() == 1 && contents.get(0) instanceof TextContent;
+        List<WirePart> parts = new ArrayList<>();
+        if (!plain) {
+            for (Content content : contents) {
+                if (content instanceof TextContent textContent) {
+                    parts.add(new WirePart(WirePart.TEXT, textContent.text(), null, null, null, null, null, Map.of(),
+                            null, null));
+                } else {
+                    for (WireMedia item : media(List.of(content))) {
+                        parts.add(new WirePart(WirePart.MEDIA, null, null, null, null, item, null, Map.of(), null,
+                                null));
+                    }
+                }
+            }
+        }
+        return new WireToolResponse(tool.id(), tool.toolName(), data.toString(), error, parts);
+    }
+
+    private static ToolExecutionResultMessage toolResult(WireToolResponse response) {
+        ToolExecutionResultMessage.Builder builder = ToolExecutionResultMessage.builder().id(response.id())
+                .toolName(response.name()).isError(response.isError() ? Boolean.TRUE : null);
+        if (response.content().isEmpty()) {
+            return builder.text(response.responseData()).build();
+        }
+        List<Content> contents = new ArrayList<>();
+        for (WirePart part : response.content()) {
+            if (WirePart.TEXT.equals(part.kind())) {
+                contents.add(TextContent.from(part.text()));
+            } else if (WirePart.MEDIA.equals(part.kind()) && part.media() != null) {
+                contents.addAll(fromWireMedia(List.of(part.media())));
+            }
+        }
+        return builder.contents(contents).build();
+    }
+
+    private static String stringOf(Object value) {
+        if (value == null || value instanceof String) {
+            return value == null ? "" : (String) value;
+        }
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (JacksonException e) {
+            return String.valueOf(value);
+        }
     }
 
     public static List<WireMessage> toWire(List<ChatMessage> messages) {
@@ -212,6 +351,13 @@ public final class WireMapping {
             if (!calls.isEmpty()) {
                 builder.toolExecutionRequests(calls);
             }
+            List<WirePart> parts = new ArrayList<>();
+            for (WireGeneration generation : generations) {
+                if (generation.output() != null) {
+                    parts.addAll(generation.output().parts());
+                }
+            }
+            reasoning(builder, parts);
             message = builder.build();
         }
         ChatResponse.Builder builder = ChatResponse.builder().aiMessage(message).id(id);

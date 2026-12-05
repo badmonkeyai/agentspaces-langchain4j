@@ -71,6 +71,7 @@ import static ai.badmonkey.agentspaces.api.space.Matchers.eq;
 public class ModelServer implements FleetParticipant {
 
     private static final Logger LOG = LoggerFactory.getLogger(ModelServer.class);
+    private final java.util.Set<String> warnedExtras = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     /** The durations and limits a server works with. */
     public record Settings(Duration lease, Duration chunkLease, Duration responseLease, int concurrency) {
@@ -182,11 +183,14 @@ public class ModelServer implements FleetParticipant {
                 return;
             }
             ChatRequest chatRequest = WireMapping.fromWire(request.messages(), request.options(), model, request.tools());
+            warnUnappliedExtras(request);
             Optional<StreamingChatModel> streaming = catalog.streamingModel(model);
             if (request.stream() && streaming.isPresent()) {
                 stream(taken, request, model, attempt, streaming.get(), chatRequest);
             } else {
-                ChatResponse response = chat.get().chat(chatRequest);
+                // Fleet usage records the requester this call is made for (srad/agentspaces-springai-agent.md §10.5).
+                ChatResponse response = ai.badmonkey.agentspaces.langchain4j.usage.UsageAttribution
+                        .forRequester(request.requester(), () -> chat.get().chat(chatRequest));
                 ModelResponse full = new ModelResponse(request.requestId(), model, WireMapping.generations(response),
                         WireMapping.usage(response), null, servedBy, attempt);
                 if (request.stream()) {
@@ -224,6 +228,11 @@ public class ModelServer implements FleetParticipant {
                 @Override
                 public void onPartialResponse(String partialResponse) {
                     writer.addText(partialResponse);
+                }
+
+                @Override
+                public void onPartialThinking(dev.langchain4j.model.chat.response.PartialThinking partialThinking) {
+                    writer.addThinking(partialThinking.text());
                 }
 
                 @Override
@@ -282,6 +291,7 @@ public class ModelServer implements FleetParticipant {
         private int seq;
         private Instant lastFlush = Instant.now();
         private WireUsage usage;
+        private dev.langchain4j.data.message.AiMessage aggregated;
         private String finishReason;
         private String error;
 
@@ -298,6 +308,20 @@ public class ModelServer implements FleetParticipant {
             buffer.add(new WireGeneration(new WireMessage("assistant", delta, List.of(), List.of(), List.of(), Map.of()),
                     null));
             text.append(delta);
+            if (chunking.flush(buffer.size(), Duration.between(lastFlush, Instant.now()))) {
+                write(false);
+            }
+        }
+
+        /** A thinking delta: a partial reasoning part, as Spring's streaming parts mark it (spring-ai-2.md §10.3). */
+        synchronized void addThinking(String delta) {
+            if (cancelled.get() || finished.get() || delta == null || delta.isEmpty()) {
+                return;
+            }
+            buffer.add(new WireGeneration(new WireMessage("assistant", "", List.of(), List.of(), List.of(), Map.of(),
+                    List.of(new ai.badmonkey.agentspaces.springai.model.wire.WirePart(
+                            ai.badmonkey.agentspaces.springai.model.wire.WirePart.REASONING, delta, null, null, null,
+                            null, null, Map.of("partIndex", "0", "partial", "true"), null, null))), null));
             if (chunking.flush(buffer.size(), Duration.between(lastFlush, Instant.now()))) {
                 write(false);
             }
@@ -322,6 +346,7 @@ public class ModelServer implements FleetParticipant {
 
         void complete(ChatResponse response) {
             synchronized (this) {
+                aggregated = response.aiMessage();
                 usage = WireMapping.usage(response);
                 finishReason = WireMapping.finishReason(response.finishReason());
                 if (finishReason == null) {
@@ -363,8 +388,33 @@ public class ModelServer implements FleetParticipant {
         synchronized ModelResponse response() {
             WireMessage message = new WireMessage("assistant", text.toString(),
                     new ArrayList<>(toolCalls.values()), List.of(), List.of(), Map.of());
+            if (error == null && !cancelled.get() && aggregated != null) {
+                // A stream whose whole message needs parts (thinking, provider payloads) answers with them, as the
+                // Spring model server does; a plain one keeps the flat message it always had.
+                WireMessage whole = WireMapping.toWire(aggregated);
+                if (!whole.parts().isEmpty()) {
+                    message = new WireMessage("assistant", text.toString(), new ArrayList<>(toolCalls.values()),
+                            List.of(), List.of(), Map.of(), whole.parts());
+                }
+            }
             return new ModelResponse(requestId, model, List.of(new WireGeneration(message, finishReason)),
                     usage, error, servedBy, attempt);
+        }
+    }
+
+    /**
+     * Provider extras ({@code WireOptions.extra}, srad/agentspaces-springai-agent.md SAA-P-04) are not mapped onto a
+     * LangChain4j provider yet: each key is warned about once, so a caller's extra is never dropped silently.
+     */
+    private void warnUnappliedExtras(ModelRequest request) {
+        if (request.options() == null) {
+            return;
+        }
+        for (String key : request.options().extra().keySet()) {
+            if (warnedExtras.add(key)) {
+                LOG.warn("model-server: provider extra '{}' is not applied; this runtime does not map provider"
+                        + " extras yet (a Spring AI model server does)", key);
+            }
         }
     }
 }

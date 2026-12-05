@@ -16,7 +16,8 @@
 package ai.badmonkey.agentspaces.langchain4j;
 
 import ai.badmonkey.agentspaces.common.codec.CborCodec;
-import ai.badmonkey.agentspaces.langchain4j.memory.SpaceChatMemoryStore;
+import ai.badmonkey.agentspaces.langchain4j.memory.SpaceSessionStore;
+import ai.badmonkey.agentspaces.springai.model.wire.SessionEventRecord;
 import ai.badmonkey.agentspaces.langchain4j.model.WireMapping;
 import ai.badmonkey.agentspaces.langchain4j.support.Fleets;
 import ai.badmonkey.agentspaces.runtime.FleetRuntime;
@@ -108,34 +109,48 @@ class MemoryAndWireTest {
 
     @Test
     @Timeout(120)
-    void theStoreKeepsOneSnapshotPerConversationAndAConversationResumesOnAnotherPeer() {
+    void theSessionLogKeepsEveryMessageAndAConversationResumesOnAnotherPeer() {
         int seedPort = Fleets.freePort();
         try (FleetRuntime first = Fleets.start(seedPort, 0, "conversations");
              FleetRuntime second = Fleets.start(Fleets.freePort(), seedPort, "conversations")) {
             LangChain4jFleet fleet = LangChain4jFleet.builder(first)
                     .memory(LangChain4jSettings.Memory.on().withConversationId(LangChain4jSettings.ConversationIdMode.EXPLICIT))
                     .build();
-            SpaceChatMemoryStore store = fleet.memoryStore();
+            SpaceSessionStore store = fleet.sessionStore();
             store.updateMessages("conv-1", List.of(UserMessage.from("one")));
             store.updateMessages("conv-1", List.of(UserMessage.from("one"), AiMessage.from("two")));
             assertThat(store.getMessages("conv-1")).hasSize(2);
-            assertThat(store.latest("conv-1")).hasValueSatisfying(s -> assertThat(s.version()).isEqualTo(2));
-            assertThat(first.context().group().space("conversations")
-                    .readAll(ai.badmonkey.agentspaces.api.space.Template.of(ConversationSnapshot.class), 100)).hasSize(1);
+            assertThat(store.events("conv-1")).extracting(e -> e.seq()).containsExactly(1L, 2L);
             ChatMemory memory = fleet.memory().get("conv-1");
             assertThat(memory.messages()).hasSize(2);
             memory.add(UserMessage.from("three"));
             assertThat(store.getMessages("conv-1")).hasSize(3);
 
-            // The second peer resumes the conversation once the snapshot replicates.
+            // The second peer resumes the conversation once the log replicates.
             LangChain4jFleet other = LangChain4jFleet.builder(second)
                     .memory(LangChain4jSettings.Memory.on().withConversationId(LangChain4jSettings.ConversationIdMode.EXPLICIT))
                     .build();
             assertThat(Fleets.await(java.time.Duration.ofSeconds(30),
-                    () -> other.memoryStore().getMessages("conv-1").size() == 3)).isTrue();
+                    () -> other.sessionStore().getMessages("conv-1").size() == 3)).isTrue();
 
             store.deleteMessages("conv-1");
             assertThat(store.getMessages("conv-1")).isEmpty();
         }
+    }
+
+    @Test
+    void theSpringGoldenSessionEventReadsAsLangChain4jMessages() throws Exception {
+        Properties golden = new Properties();
+        try (InputStream in = getClass().getResourceAsStream("/wire-golden.properties")) {
+            golden.load(in);
+        }
+        SessionEventRecord event = CborCodec.defaultCodec().fromBytes(
+                HexFormat.of().parseHex(golden.getProperty("SessionEventRecord_message")), SessionEventRecord.class);
+        // the message carries parts (a reasoning part with its signature); this runtime reads the flat view
+        assertThat(event.message().parts()).isNotEmpty();
+        ChatMessage message = WireMapping.fromWire(event.message());
+        assertThat(message).isInstanceOfSatisfying(AiMessage.class, ai ->
+                assertThat(ai.toolExecutionRequests()).singleElement()
+                        .satisfies(r -> assertThat(r.name()).isEqualTo("fleet_pricer")));
     }
 }

@@ -18,6 +18,7 @@ package ai.badmonkey.agentspaces.langchain4j.memory;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.memory.chat.ChatMemoryProvider;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 
 import java.util.Objects;
 
@@ -28,11 +29,11 @@ import java.util.Objects;
  */
 public class FleetChatMemoryProvider implements ChatMemoryProvider {
 
-    private final SpaceChatMemoryStore store;
+    private final ChatMemoryStore store;
     private final ConversationIdResolver resolver;
     private final int maxMessages;
 
-    public FleetChatMemoryProvider(SpaceChatMemoryStore store, ConversationIdResolver resolver, int maxMessages) {
+    public FleetChatMemoryProvider(ChatMemoryStore store, ConversationIdResolver resolver, int maxMessages) {
         this.store = Objects.requireNonNull(store, "store");
         this.resolver = Objects.requireNonNull(resolver, "resolver");
         this.maxMessages = maxMessages;

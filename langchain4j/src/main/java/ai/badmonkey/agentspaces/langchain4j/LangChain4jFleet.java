@@ -21,6 +21,7 @@ import ai.badmonkey.agentspaces.langchain4j.embed.LangChain4jEmbedder;
 import ai.badmonkey.agentspaces.langchain4j.memory.ConversationIdResolver;
 import ai.badmonkey.agentspaces.langchain4j.memory.FleetChatMemoryProvider;
 import ai.badmonkey.agentspaces.langchain4j.memory.SpaceChatMemoryStore;
+import ai.badmonkey.agentspaces.langchain4j.memory.SpaceSessionStore;
 import ai.badmonkey.agentspaces.langchain4j.model.FleetChatModel;
 import ai.badmonkey.agentspaces.langchain4j.model.FleetStreamingChatModel;
 import ai.badmonkey.agentspaces.langchain4j.model.ModelCatalog;
@@ -97,6 +98,7 @@ public final class LangChain4jFleet {
     private final FleetUsageListener usageListener;
     private final FleetUsagePublisher usagePublisher;
     private final SpaceChatMemoryStore memoryStore;
+    private final SpaceSessionStore sessionStore;
     private final FleetChatMemoryProvider memory;
     private final FleetChatModel chatModel;
     private final FleetStreamingChatModel streamingChatModel;
@@ -143,14 +145,19 @@ public final class LangChain4jFleet {
         }
 
         // Memory.
+        // Memory: the session log Spring AI's SpaceSessionRepository keeps too (SAA-M-06); F3's snapshot store stays
+        // for one release, deprecated, for reading what 0.7.0 peers wrote.
         if (b.memory.enabled()) {
-            this.memoryStore = new SpaceChatMemoryStore(
-                    fleet.requiredSpace(b.memory.space(), "agentspaces.langchain4j.memory.space"), b.memory.ttl());
+            ai.badmonkey.agentspaces.api.space.Space memorySpace =
+                    fleet.requiredSpace(b.memory.space(), "agentspaces.langchain4j.memory.space");
+            this.memoryStore = new SpaceChatMemoryStore(memorySpace, b.memory.ttl());
+            this.sessionStore = new SpaceSessionStore(memorySpace, b.memory.ttl(), b.memory.maxMessages(), null);
             ConversationIdResolver resolver = b.conversationIdResolver != null ? b.conversationIdResolver
                     : ConversationIdResolver.of(b.memory.conversationId());
-            this.memory = new FleetChatMemoryProvider(memoryStore, resolver, b.memory.maxMessages());
+            this.memory = new FleetChatMemoryProvider(sessionStore, resolver, b.memory.maxMessages());
         } else {
             this.memoryStore = null;
+            this.sessionStore = null;
             this.memory = null;
         }
 
@@ -258,9 +265,20 @@ public final class LangChain4jFleet {
         return require(memory, "memory", "builder.memory(Memory)");
     }
 
-    /** The chat memory store behind {@link #memory()}. */
+    /**
+     * F3's snapshot store over the memory space, for reading what 0.7.0 peers wrote.
+     *
+     * @deprecated since 0.8.0, for removal in 0.9.0: {@link #memory()} keeps conversations in the session log,
+     *             {@link #sessionStore()}
+     */
+    @Deprecated(since = "0.8.0", forRemoval = true)
     public SpaceChatMemoryStore memoryStore() {
         return require(memoryStore, "memory", "builder.memory(Memory)");
+    }
+
+    /** The session store behind {@link #memory()}: the session log Spring AI's peers keep too. */
+    public SpaceSessionStore sessionStore() {
+        return require(sessionStore, "memory", "builder.memory(Memory)");
     }
 
     /** The fleet as a {@code ChatModel}; present when the model client was enabled. */

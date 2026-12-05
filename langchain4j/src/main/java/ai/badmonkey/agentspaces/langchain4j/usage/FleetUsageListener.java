@@ -18,6 +18,7 @@ package ai.badmonkey.agentspaces.langchain4j.usage;
 import ai.badmonkey.agentspaces.agent.TakeContext;
 import ai.badmonkey.agentspaces.springai.model.wire.ModelUsage;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
 import dev.langchain4j.model.chat.listener.ChatModelResponseContext;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.output.TokenUsage;
@@ -38,6 +39,13 @@ public class FleetUsageListener implements ChatModelListener {
         this.peer = Objects.requireNonNull(peer, "peer");
     }
 
+    private static final String STARTED = FleetUsageListener.class.getName() + ".started";
+
+    @Override
+    public void onRequest(ChatModelRequestContext context) {
+        context.attributes().put(STARTED, System.nanoTime());
+    }
+
     @Override
     public void onResponse(ChatModelResponseContext context) {
         ChatResponse response = context.chatResponse();
@@ -49,10 +57,21 @@ public class FleetUsageListener implements ChatModelListener {
                 : context.chatRequest() != null && context.chatRequest().modelName() != null
                         ? context.chatRequest().modelName() : "unknown";
         String provider = context.modelProvider() == null ? "" : context.modelProvider().name().toLowerCase();
-        String agent = TakeContext.current().map(take -> take.agent().localName()).orElse("");
+        java.util.Optional<TakeContext> take = TakeContext.current();
+        String agent = take.map(t -> t.agent().localName()).orElse("");
+        // srad/agentspaces-springai-agent.md §10.5: the model asked for, the prompt-cache share of the input, the
+        // requester a fleet model call is served for, the take, the duration, the provider's id for the response.
+        String requested = context.chatRequest() != null && context.chatRequest().modelName() != null
+                ? context.chatRequest().modelName() : "";
+        Object started = context.attributes().get(STARTED);
+        long millis = started instanceof Long nanos
+                ? java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - nanos) : 0;
         sink.record(new ModelUsage(model, provider,
                 value(usage.inputTokenCount()), value(usage.outputTokenCount()), value(usage.totalTokenCount()),
-                agent, peer));
+                agent, peer, requested, CacheTokens.read(usage), CacheTokens.written(usage),
+                UsageAttribution.requester().orElse(""),
+                take.map(t -> t.agent().localName() + ":" + t.entryId()).orElse(""), millis,
+                response.id() == null ? "" : response.id()));
     }
 
     private static long value(Integer count) {

@@ -149,6 +149,21 @@ public class FleetChatModel implements ChatModel {
                     for (WireToolCall call : delta.output().toolCalls()) {
                         state.calls.add(call);
                     }
+                    for (var part : delta.output().parts()) {
+                        if (!ai.badmonkey.agentspaces.springai.model.wire.WirePart.REASONING.equals(part.kind())) {
+                            continue;
+                        }
+                        if ("true".equals(part.attributes().get("partial"))) {
+                            // a thinking delta (spring-ai-2.md §10.3)
+                            if (!part.text().isEmpty()) {
+                                state.thinking.append(part.text());
+                                handler.onPartialThinking(
+                                        new dev.langchain4j.model.chat.response.PartialThinking(part.text()));
+                            }
+                        } else {
+                            state.reasoning.add(part);
+                        }
+                    }
                 }
             }
 
@@ -156,6 +171,8 @@ public class FleetChatModel implements ChatModel {
             public void onRestart(int fromAttempt, int toAttempt) {
                 state.text.setLength(0);
                 state.calls.clear();
+                state.thinking.setLength(0);
+                state.reasoning.clear();
             }
 
             @Override
@@ -165,9 +182,23 @@ public class FleetChatModel implements ChatModel {
                     handler.onCompleteToolCall(new CompleteToolCall(index++, ToolExecutionRequest.builder()
                             .id(call.id()).name(call.name()).arguments(call.arguments()).build()));
                 }
+                List<ai.badmonkey.agentspaces.springai.model.wire.WirePart> parts = new java.util.ArrayList<>();
+                if (state.reasoning.isEmpty() && !state.thinking.isEmpty()) {
+                    parts.add(new ai.badmonkey.agentspaces.springai.model.wire.WirePart(
+                            ai.badmonkey.agentspaces.springai.model.wire.WirePart.REASONING, state.thinking.toString(),
+                            null, null, null, null, null, java.util.Map.of(), null, null));
+                }
+                for (var whole : state.reasoning) {
+                    // a whole reasoning part: its text, or the deltas' when it carries none, with its payload
+                    parts.add(whole.text().isEmpty() && !state.thinking.isEmpty()
+                            ? new ai.badmonkey.agentspaces.springai.model.wire.WirePart(whole.kind(),
+                                    state.thinking.toString(), whole.summary(), null, null, null, whole.payload(),
+                                    whole.attributes(), whole.origin(), whole.originKind())
+                            : whole);
+                }
                 handler.onCompleteResponse(WireMapping.toResponse(List.of(new WireGeneration(
                         new ai.badmonkey.agentspaces.springai.model.wire.WireMessage("assistant",
-                                state.text.toString(), state.calls, List.of(), List.of(), java.util.Map.of()),
+                                state.text.toString(), state.calls, List.of(), List.of(), java.util.Map.of(), parts),
                         last.deltas().isEmpty() ? "STOP" : lastFinish(last))), last.usage(), null, id));
             }
 
@@ -230,6 +261,9 @@ public class FleetChatModel implements ChatModel {
     private static final class StreamState {
         final StringBuilder text = new StringBuilder();
         final List<WireToolCall> calls = new java.util.ArrayList<>();
+        final StringBuilder thinking = new StringBuilder();
+        /** Whole reasoning parts (a provider payload, attributes) a stream carried, beside the thinking deltas. */
+        final List<ai.badmonkey.agentspaces.springai.model.wire.WirePart> reasoning = new java.util.ArrayList<>();
     }
 
     // ---------------------------------------------------------------- internals

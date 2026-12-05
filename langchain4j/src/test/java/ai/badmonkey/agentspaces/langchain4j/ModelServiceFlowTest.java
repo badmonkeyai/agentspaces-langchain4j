@@ -92,6 +92,85 @@ class ModelServiceFlowTest {
         }
     }
 
+    /** A model that thinks: a whole message with thinking and a signature. */
+    static final class Thinker implements dev.langchain4j.model.chat.ChatModel {
+        static final String SIGNATURE_KEY =
+                ai.badmonkey.agentspaces.langchain4j.model.WireMapping.PAYLOAD_PREFIX + "anthropic.signature";
+
+        static dev.langchain4j.data.message.AiMessage answer() {
+            return dev.langchain4j.data.message.AiMessage.builder().text("Take the ICE 578").thinking("weighing rail")
+                    .attributes(java.util.Map.of(SIGNATURE_KEY, "sig-1")).build();
+        }
+
+        @Override
+        public ChatResponse doChat(ChatRequest request) {
+            return ChatResponse.builder().aiMessage(answer()).build();
+        }
+    }
+
+    /** The same model streaming: thinking deltas, then the text, then the whole message. */
+    static final class StreamingThinker implements dev.langchain4j.model.chat.StreamingChatModel {
+        @Override
+        public void doChat(ChatRequest request, StreamingChatResponseHandler handler) {
+            handler.onPartialThinking(new dev.langchain4j.model.chat.response.PartialThinking("weighing "));
+            handler.onPartialThinking(new dev.langchain4j.model.chat.response.PartialThinking("rail"));
+            handler.onPartialResponse("Take the ");
+            handler.onPartialResponse("ICE 578");
+            handler.onCompleteResponse(ChatResponse.builder().aiMessage(Thinker.answer()).build());
+        }
+    }
+
+    /**
+     * Thinking crosses the model service (spring-ai-2.md §10.3): a called model's thinking and its signature come back
+     * whole, and a stream hands its thinking deltas to {@code onPartialThinking}.
+     */
+    @Test
+    @Timeout(180)
+    void thinkingAndItsSignatureCrossTheModelService() throws Exception {
+        int seedPort = Fleets.freePort();
+        try (FleetRuntime server = Fleets.start(seedPort, 0, "model-requests");
+             FleetRuntime client = Fleets.start(Fleets.freePort(), seedPort, "model-requests")) {
+            LangChain4jFleet.builder(server).modelServer(LangChain4jSettings.ModelServer.on()).build()
+                    .modelServer(ModelCatalog.of("thinker", new Thinker(), new StreamingThinker()));
+            LangChain4jFleet calling = LangChain4jFleet.builder(client)
+                    .modelClient(LangChain4jSettings.ModelClient.of("thinker")).build();
+
+            ChatResponse response = calling.chatModel().chat(ChatRequest.builder()
+                    .messages(UserMessage.from("which way?")).build());
+            assertThat(response.aiMessage().text()).isEqualTo("Take the ICE 578");
+            assertThat(response.aiMessage().thinking()).isEqualTo("weighing rail");
+            assertThat(response.aiMessage().attributes()).containsEntry(Thinker.SIGNATURE_KEY, "sig-1");
+
+            List<String> thinking = new CopyOnWriteArrayList<>();
+            CompletableFuture<ChatResponse> complete = new CompletableFuture<>();
+            calling.streamingChatModel().chat(ChatRequest.builder().messages(UserMessage.from("stream it")).build(),
+                    new StreamingChatResponseHandler() {
+                        @Override
+                        public void onPartialResponse(String partialResponse) {
+                        }
+
+                        @Override
+                        public void onPartialThinking(dev.langchain4j.model.chat.response.PartialThinking partial) {
+                            thinking.add(partial.text());
+                        }
+
+                        @Override
+                        public void onCompleteResponse(ChatResponse completeResponse) {
+                            complete.complete(completeResponse);
+                        }
+
+                        @Override
+                        public void onError(Throwable error) {
+                            complete.completeExceptionally(error);
+                        }
+                    });
+            ChatResponse streamed = complete.get(60, TimeUnit.SECONDS);
+            assertThat(String.join("", thinking)).isEqualTo("weighing rail");
+            assertThat(streamed.aiMessage().text()).isEqualTo("Take the ICE 578");
+            assertThat(streamed.aiMessage().thinking()).isEqualTo("weighing rail");
+        }
+    }
+
     @Test
     void theModelServiceIsOffByDefault() {
         try (FleetRuntime runtime = Fleets.start(Fleets.freePort(), 0)) {
