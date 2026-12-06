@@ -138,4 +138,49 @@ class MessagePartsMappingTest {
         assertThat(plain.toolResponses().get(0).content()).isEmpty();
         assertThat(plain.toolResponses().get(0).isError()).isFalse();
     }
+
+    // ---------------------------------------------------------------- a user message's content order (§10.3)
+
+    private static ImageContent png(String b64) {
+        return ImageContent.from(Image.builder().base64Data(b64).mimeType("image/png").build());
+    }
+
+    @Test
+    void aUserMessagesInterleavedContentsKeepTheirOrderAcrossTheWire() {
+        String first = Base64.getEncoder().encodeToString(new byte[]{1, 2, 3});
+        String second = Base64.getEncoder().encodeToString(new byte[]{4, 5, 6});
+        dev.langchain4j.data.message.UserMessage asked = dev.langchain4j.data.message.UserMessage.from(List.of(
+                png(first), TextContent.from("the platform before"), png(second), TextContent.from("and after")));
+
+        WireMessage wire = WireMapping.toWire(asked);
+        // The flat view a reader without parts takes is unchanged: the texts joined, then the media.
+        assertThat(wire.text()).isEqualTo("the platform before\nand after");
+        assertThat(wire.media()).hasSize(2);
+        // The order rides in parts.
+        assertThat(wire.parts()).extracting(WirePart::kind)
+                .containsExactly(WirePart.MEDIA, WirePart.TEXT, WirePart.MEDIA, WirePart.TEXT);
+
+        // Through the canonical bytes and back, the contents come back in their order.
+        CborCodec codec = CborCodec.defaultCodec();
+        WireMessage decoded = codec.fromBytes(codec.toBytes(wire), WireMessage.class);
+        dev.langchain4j.data.message.UserMessage back =
+                (dev.langchain4j.data.message.UserMessage) WireMapping.fromWire(decoded);
+        assertThat(back.contents()).hasSize(4);
+        assertThat(((ImageContent) back.contents().get(0)).image().base64Data()).isEqualTo(first);
+        assertThat(((TextContent) back.contents().get(1)).text()).isEqualTo("the platform before");
+        assertThat(((ImageContent) back.contents().get(2)).image().base64Data()).isEqualTo(second);
+        assertThat(((TextContent) back.contents().get(3)).text()).isEqualTo("and after");
+    }
+
+    @Test
+    void aUserMessageWhoseOrderTheFlatViewKeepsCarriesNoParts() {
+        String image = Base64.getEncoder().encodeToString(new byte[]{7});
+        assertThat(WireMapping.toWire(dev.langchain4j.data.message.UserMessage.from("just text")).parts()).isEmpty();
+        WireMessage textThenImage = WireMapping.toWire(dev.langchain4j.data.message.UserMessage.from(List.of(
+                TextContent.from("look"), png(image))));
+        assertThat(textThenImage.parts()).as("text then media is what the flat view says").isEmpty();
+        dev.langchain4j.data.message.UserMessage back =
+                (dev.langchain4j.data.message.UserMessage) WireMapping.fromWire(textThenImage);
+        assertThat(back.contents()).hasSize(2).first().isInstanceOf(TextContent.class);
+    }
 }

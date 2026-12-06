@@ -77,8 +77,7 @@ public final class WireMapping {
         return switch (message) {
             case SystemMessage system -> new WireMessage("system", system.text(), List.of(), List.of(),
                     List.of(), Map.of());
-            case UserMessage user -> new WireMessage("user", textOf(user), List.of(), List.of(),
-                    media(user.contents()), user.name() == null ? Map.of() : Map.of("name", user.name()));
+            case UserMessage user -> user(user);
             case AiMessage ai -> assistant(ai);
             case ToolExecutionResultMessage tool -> new WireMessage("tool", null, List.of(),
                     List.of(toolResponse(tool)), List.of(), Map.of());
@@ -105,6 +104,11 @@ public final class WireMapping {
                 yield toolResult(response);
             }
             default -> {
+                List<Content> ordered = userContents(message.parts());
+                if (!ordered.isEmpty()) {
+                    // the contents in their own order (spring-ai-2.md §10.3)
+                    yield UserMessage.from(ordered);
+                }
                 if (message.media().isEmpty()) {
                     yield UserMessage.from(text(message));
                 }
@@ -398,6 +402,64 @@ public final class WireMapping {
             case "CONTENT_FILTER" -> FinishReason.CONTENT_FILTER;
             default -> FinishReason.OTHER;
         };
+    }
+
+    // ---------------------------------------------------------------- a user message's content order
+
+    /**
+     * A user message: its text joined and its media, the flat view every reader takes, and, when that view would lose
+     * the contents' order (more than one text, or a text after a medium), the contents as ordered {@code text} and
+     * {@code media} parts (spring-ai-2.md §10.3).
+     */
+    private static WireMessage user(UserMessage user) {
+        Map<String, String> metadata = user.name() == null ? Map.of() : Map.of("name", user.name());
+        List<WireMedia> media = media(user.contents());
+        return new WireMessage("user", textOf(user), List.of(), List.of(), media, metadata,
+                orderLost(user.contents()) ? userParts(user.contents()) : List.of());
+    }
+
+    /** Whether "the text, then the media" misstates the contents: a second text, or a text after a medium. */
+    private static boolean orderLost(List<Content> contents) {
+        int texts = 0;
+        boolean mediaSeen = false;
+        for (Content content : contents) {
+            if (content instanceof TextContent) {
+                texts++;
+                if (mediaSeen || texts > 1) {
+                    return true;
+                }
+            } else if (!media(List.of(content)).isEmpty()) {
+                mediaSeen = true;
+            }
+        }
+        return false;
+    }
+
+    private static List<WirePart> userParts(List<Content> contents) {
+        List<WirePart> parts = new ArrayList<>();
+        for (Content content : contents) {
+            if (content instanceof TextContent text) {
+                parts.add(new WirePart(WirePart.TEXT, text.text(), null, null, null, null, null, Map.of(), null, null));
+            } else {
+                for (WireMedia item : media(List.of(content))) {
+                    parts.add(new WirePart(WirePart.MEDIA, null, null, null, null, item, null, Map.of(), null, null));
+                }
+            }
+        }
+        return parts;
+    }
+
+    /** A user message's contents from its ordered text and media parts; empty when it carries none. */
+    private static List<Content> userContents(List<WirePart> parts) {
+        List<Content> contents = new ArrayList<>();
+        for (WirePart part : parts) {
+            if (WirePart.TEXT.equals(part.kind())) {
+                contents.add(TextContent.from(part.text()));
+            } else if (WirePart.MEDIA.equals(part.kind()) && part.media() != null) {
+                contents.addAll(fromWireMedia(List.of(part.media())));
+            }
+        }
+        return contents;
     }
 
     // ---------------------------------------------------------------- internals

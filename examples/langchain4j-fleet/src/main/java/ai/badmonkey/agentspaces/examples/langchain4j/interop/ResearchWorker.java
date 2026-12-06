@@ -53,6 +53,28 @@ public final class ResearchWorker {
 
     public static final String WORKER = "langchain4j-worker";
     public static final String MODEL = "scripted";
+    /**
+     * A second model this worker serves: it thinks and signs its thinking, as a reasoning provider does, and says in its
+     * answer whether the conversation it was sent carried that signature back (srad/agentspaces-springai-agent.md §10.16).
+     */
+    public static final String THINKER = "thinker";
+    /** The attribute a LangChain4j message keeps a reasoning part's provider signature under. */
+    public static final String SIGNATURE = ai.badmonkey.agentspaces.langchain4j.model.WireMapping.PAYLOAD_PREFIX + "anthropic.signature";
+
+    /** The thinking model: thinking "weighed in JVM pid", signature "sig-pid", and what it saw of an earlier signature. */
+    public static final class Thinker implements ChatModel {
+        @Override
+        public dev.langchain4j.model.chat.response.ChatResponse doChat(dev.langchain4j.model.chat.request.ChatRequest request) {
+            String seen = request.messages().stream().filter(dev.langchain4j.data.message.AiMessage.class::isInstance)
+                    .map(m -> ((dev.langchain4j.data.message.AiMessage) m).attributes().get(SIGNATURE))
+                    .filter(java.util.Objects::nonNull).map(String::valueOf).reduce((a, b) -> b).orElse("none");
+            long pid = ProcessHandle.current().pid();
+            return dev.langchain4j.model.chat.response.ChatResponse.builder()
+                    .aiMessage(dev.langchain4j.data.message.AiMessage.builder().text("thought in JVM " + pid + "; saw signature: " + seen)
+                            .thinking("weighed in JVM " + pid).attributes(java.util.Map.of(SIGNATURE, "sig-" + pid)).build())
+                    .build();
+        }
+    }
     public static final String FOUNDING = "research-fleet-demo-v1";
 
     private ResearchWorker() {
@@ -116,7 +138,8 @@ public final class ResearchWorker {
             Researcher researcher = new Researcher(fleet.listening(model));
             runtime.bind(researcher);
             if (model instanceof DeterministicModel deterministic) {
-                fleet.modelServer(ModelCatalog.of(MODEL, deterministic, deterministic.streaming()));
+                fleet.modelServer(ModelCatalog.of(java.util.Map.of(MODEL, deterministic, THINKER, new Thinker()),
+                        java.util.Map.of(MODEL, deterministic.streaming())));
             } else {
                 fleet.modelServer(ModelCatalog.of("gpt-4.1-mini", model));
             }

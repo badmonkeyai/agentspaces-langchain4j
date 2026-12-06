@@ -4,6 +4,10 @@ What changed in the plain-Java runtime and the LangChain4j integration, newest f
 
 ## Unreleased
 
+- `CrossJvmInteropTest` gains a reasoning case: a model in the worker JVM thinks and signs, and the signature crosses into the orchestrator JVM and back on the next turn.
+
+- **A user message's content order crosses the wire** (spring-ai-2.md §10.3): contents the flat view would misorder (a second text, or a text after an image) also travel as ordered text and media parts, and come back in that order.
+
 - **Message parts (W2, spring-ai-2.md §10.3).** `WireMapping` carries `AiMessage.thinking()` and `attributes()` as a reasoning part beside text and tool-call parts, and keeps a reasoning part's opaque provider payload in attributes (`agentspaces.payload.<provider>.<kind>`) and its summary (`agentspaces.reasoning.summary`), so a LangChain4j hop returns a Spring peer's signature intact. Tool results keep `isError` and their text and media contents. The model server streams `onPartialThinking` as partial reasoning parts and answers with the whole message's parts; the streaming client calls `onPartialThinking` and puts the reasoning on the completed response. `GroovyInteropTest` shows Groovy code on the fleet model and the session log through this library.
 The build reads 0.8.0-SNAPSHOT.
 

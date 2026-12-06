@@ -178,6 +178,19 @@ class CrossJvmInteropTest {
                 assertThat(response.aiMessage().text()).startsWith("researched by langchain4j in JVM ").endsWith(": hello");
                 assertThat(response.modelName()).isEqualTo(ResearchWorker.MODEL);
                 assertThat(response.tokenUsage().totalTokenCount()).isEqualTo(12);
+
+                // 5. Reasoning across the JVMs (§10.16): the model over there thinks and signs; the reply goes back on the
+                //    next turn, and the model over there sees its own signature in what it is sent.
+                ChatResponse thought = fleet.chatModel().chat(ChatRequest.builder().messages(UserMessage.from("which way?"))
+                        .modelName(ResearchWorker.THINKER).build());
+                String signature = String.valueOf(thought.aiMessage().attributes().get(ResearchWorker.SIGNATURE));
+                assertThat(thought.aiMessage().thinking()).startsWith("weighed in JVM ")
+                        .doesNotContain("JVM " + ProcessHandle.current().pid());
+                assertThat(signature).startsWith("sig-").isNotEqualTo("sig-" + ProcessHandle.current().pid());
+                assertThat(thought.aiMessage().text()).endsWith("saw signature: none");
+                ChatResponse again = fleet.chatModel().chat(ChatRequest.builder().messages(UserMessage.from("which way?"),
+                        thought.aiMessage(), UserMessage.from("and after?")).modelName(ResearchWorker.THINKER).build());
+                assertThat(again.aiMessage().text()).as("the signature crossed back").endsWith("saw signature: " + signature);
             } finally {
                 worker.destroy();
                 if (!worker.waitFor(15, TimeUnit.SECONDS)) {
