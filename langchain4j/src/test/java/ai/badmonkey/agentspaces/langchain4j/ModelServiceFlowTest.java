@@ -93,6 +93,59 @@ class ModelServiceFlowTest {
     }
 
     /** A model that thinks: a whole message with thinking and a signature. */
+    /**
+     * srad/springai-callback-updates.md SCU-C-02 for LangChain4j: the server publishes model cards a caller finds by
+     * task; a leave withdraws them and stops taking; a rejoin brings both back. A LangChain4j server published no card
+     * before this.
+     */
+    @Test
+    @Timeout(180)
+    void aLangChain4jServerPublishesCardsLeavesAndRejoins() throws Exception {
+        int seedPort = Fleets.freePort();
+        try (FleetRuntime server = Fleets.start(seedPort, 0, "model-requests");
+             FleetRuntime client = Fleets.start(Fleets.freePort(), seedPort, "model-requests")) {
+            ScriptedChatModel scripted = Scripts.server();
+            LangChain4jFleet serving = LangChain4jFleet.builder(server).modelServer(LangChain4jSettings.ModelServer.on()).build();
+            ModelServer modelServer = serving.modelServer(ModelCatalog.of("scripted", scripted, new ScriptedStreamingChatModel(scripted)));
+            try (ai.badmonkey.agentspaces.discovery.ModelCardPublisher cards = serving.modelCards(modelServer,
+                    ai.badmonkey.agentspaces.discovery.ModelCardPublisher.Details.of("chat"))) {
+                assertThat(cards.cards()).singleElement().satisfies(c -> assertThat(c.name()).isEqualTo("scripted"));
+                String group = client.spaces().groupNames().iterator().next();
+                ai.badmonkey.agentspaces.discovery.DiscoveryService seen = client.spaces().group(group).discovery();
+                java.util.function.BooleanSupplier found = () -> !seen.find(ai.badmonkey.agentspaces.api.ad.ModelCard.class,
+                        c -> c.serves("chat") && !c.servers().isEmpty()).isEmpty();
+                awaitTrue(found, "the card reaches the caller");
+
+                long started = System.nanoTime();
+                assertThat(modelServer.leave(java.time.Duration.ofSeconds(5))).isTrue();
+                awaitTrue(() -> !found.getAsBoolean(), "the withdrawal reaches the caller");
+                System.out.println("SCU-C-02 LangChain4j leave reached the caller in " + (System.nanoTime() - started) / 1_000_000 + " ms");
+                assertThat(modelServer.isAccepting()).isFalse();
+                assertThat(cards.active()).isFalse();
+
+                modelServer.rejoin();
+                awaitTrue(found, "the rejoin reaches the caller");
+                FleetChatModel model = LangChain4jFleet.builder(client).modelClient(LangChain4jSettings.ModelClient.of("scripted"))
+                        .build().chatModel();
+                assertThat(model.chat(ChatRequest.builder().messages(UserMessage.from("hello")).build()).aiMessage().text())
+                        .isEqualTo("served by the fleet");
+                assertThat(modelServer.leaves()).isEqualTo(1);
+                assertThat(modelServer.rejoins()).isEqualTo(1);
+                // review finding 13: a stop is a leave, so the cards go too
+                modelServer.stop();
+                awaitTrue(() -> !found.getAsBoolean(), "a stopped server's card is withdrawn");
+            }
+        }
+    }
+
+    private static void awaitTrue(java.util.function.BooleanSupplier condition, String what) throws InterruptedException {
+        long deadline = System.nanoTime() + java.time.Duration.ofSeconds(60).toNanos();
+        while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
+        assertThat(condition.getAsBoolean()).as(what).isTrue();
+    }
+
     static final class Thinker implements dev.langchain4j.model.chat.ChatModel {
         static final String SIGNATURE_KEY =
                 ai.badmonkey.agentspaces.langchain4j.model.WireMapping.PAYLOAD_PREFIX + "anthropic.signature";

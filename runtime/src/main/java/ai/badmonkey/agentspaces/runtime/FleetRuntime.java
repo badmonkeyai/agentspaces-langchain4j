@@ -125,6 +125,13 @@ public final class FleetRuntime implements AutoCloseable {
         // here, so a peer that sets the key runs the gate rather than silently going without it (a side finding of the
         // PDT second-swap ticket, 2026-11-17)
         this.gates = properties.getRules().isGate() ? new Gates() : null;
+        if (gates == null && !properties.getRules().getRequire().isEmpty()) {
+            // SCU-R-01, review finding 12: required books need a gate to require them
+            System.getLogger(FleetRuntime.class.getName()).log(System.Logger.Level.WARNING,
+                    "agentspaces.rules.require names " + properties.getRules().getRequire().keySet()
+                            + " but agentspaces.rules.gate is not true: no gate runs, so nothing is required;"
+                            + " set agentspaces.rules.gate=true");
+        }
         // §10.35, I-06: the participants' periodic work runs as one-shots on the node's time source
         this.scheduler = (builder.scheduler != null ? FleetScheduler.over(builder.scheduler)
                 : FleetScheduler.virtual("agentspaces-runtime-")).withTime(node.time());
@@ -312,6 +319,17 @@ public final class FleetRuntime implements AutoCloseable {
                 ai.badmonkey.agentspaces.constraints.ConstraintGate gate = ai.badmonkey.agentspaces.constraints.ConstraintGate.attach(
                         constraints, authorizers == null ? null : authorizers.forGroup(groupName), spaceName, clock,
                         identity.peerId().value(), properties.getRules().getCacheKeys());
+                properties.getRules().getRequire().forEach(gate::require);
+                // srad/springai-callback-updates.md SCU-R-04: a unit that names a desk is judged by that desk's signed,
+                // bound, single-use approvals, read from the desk's space as this group holds it
+                gate.approvals(new ai.badmonkey.agentspaces.connect.hitl.HitlApprovalVerifier(
+                        () -> group.discovery().find(ai.badmonkey.agentspaces.api.ad.AssetCard.class, c -> true),
+                        () -> group.runtime().advertisement().membershipPolicy(),
+                        ai.badmonkey.agentspaces.connect.hitl.HitlClient.Trust.openCore(),
+                        card -> {
+                            String deskSpace = ai.badmonkey.agentspaces.connect.hitl.Hitl.spaceOf(card);
+                            return group.spaceNames().contains(deskSpace) ? group.space(deskSpace) : null;
+                        }, clock, Duration.ofSeconds(2)));
                 for (String other : group.spaceNames()) {
                     if (!other.equals(spaceName)) {
                         gate.watch(other, group.space(other));

@@ -108,6 +108,11 @@ public class ModelServer implements FleetParticipant {
         this.settings = Objects.requireNonNull(settings, "settings");
     }
 
+    /** The models this server serves. */
+    public List<String> models() {
+        return catalog.models();
+    }
+
     /** How many requests this server has answered. */
     public long served() {
         return served.get();
@@ -136,19 +141,115 @@ public class ModelServer implements FleetParticipant {
         LOG.info("model server {} serving {}", servedBy, catalog.models());
     }
 
+    /** Stops taking and withdraws the cards: a stop is a leave (SCU-C-03, review finding 13). */
     @Override
     public synchronized void stop() {
         running = false;
         workers.forEach(Thread::interrupt);
         workers.clear();
+        ai.badmonkey.agentspaces.discovery.ModelCardPublisher publisher = cards;
+        if (publisher != null && publisher.active()) {
+            publisher.withdraw();
+        }
     }
 
     public boolean isRunning() {
         return running;
     }
 
+    /** Whether new requests are taken (SCU-C-02): false between a {@link #leave} and a {@link #rejoin}. */
+    private volatile boolean accepting = true;
+    /** This server's cards, withdrawn on leave and published again on rejoin; null when it publishes none. */
+    private volatile ai.badmonkey.agentspaces.discovery.ModelCardPublisher cards;
+    private final AtomicLong leaves = new AtomicLong();
+    private final AtomicLong rejoins = new AtomicLong();
+
+    /**
+     * Publishes this server's {@code ModelCard}s now and keeps them refreshed, and ties them to its participation
+     * (srad/springai-callback-updates.md SCU-C-02): {@link #leave} withdraws them, {@link #rejoin} publishes them again. A
+     * LangChain4j server published no card before, so callers could reach it by model name but not find it by task.
+     *
+     * @param publisher the cards, over the group's discovery
+     * @return this server
+     */
+    public ModelServer cards(ai.badmonkey.agentspaces.discovery.ModelCardPublisher publisher) {
+        this.cards = Objects.requireNonNull(publisher, "publisher");
+        if (accepting) {
+            publisher.publish();
+            publisher.start();
+        }
+        return this;
+    }
+
+    /**
+     * Leaves the fleet's model service: withdraws the cards, stops taking requests, and waits up to {@code drain} for the
+     * calls in hand to finish with their takes renewed. A call still running after that is interrupted; its take lapses
+     * and another server answers. The peer stays a member of the group.
+     *
+     * @param drain how long the calls in hand may take
+     * @return whether every call finished within {@code drain}
+     */
+    public synchronized boolean leave(Duration drain) {
+        accepting = false;
+        if (cards != null) {
+            cards.withdraw();
+        }
+        long deadline = System.nanoTime() + (drain == null ? 0 : drain.toNanos());
+        boolean done = true;
+        for (Thread worker : List.copyOf(workers)) {
+            long left = deadline - System.nanoTime();
+            try {
+                if (left > 0) {
+                    worker.join(Duration.ofNanos(left));
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                done = false;
+                break;
+            }
+            done &= !worker.isAlive();
+        }
+        stop();
+        leaves.incrementAndGet();
+        LOG.info("model server {} left the model service{}", servedBy,
+                done ? "" : "; calls still running after " + drain + " were interrupted and lapse to another server");
+        return done;
+    }
+
+    /** {@link #leave(Duration)} with the take lease as the drain. */
+    public boolean leave() {
+        return leave(settings.lease());
+    }
+
+    /** Rejoins after a {@link #leave}: publishes the cards again, superseding the withdrawal, and takes requests. */
+    public synchronized void rejoin() {
+        accepting = true;
+        if (cards != null) {
+            cards.publish();
+        }
+        if (!running) {
+            start();
+        }
+        rejoins.incrementAndGet();
+        LOG.info("model server {} rejoined the model service", servedBy);
+    }
+
+    /** Whether this server takes requests now. */
+    public boolean isAccepting() {
+        return running && accepting;
+    }
+
+    /** How many times this server left and rejoined (SCU-C-05). */
+    public long leaves() {
+        return leaves.get();
+    }
+
+    public long rejoins() {
+        return rejoins.get();
+    }
+
     private void loop(Template<ModelRequest> template) {
-        while (running) {
+        while (running && accepting) {
             Optional<TakenEntry<ModelRequest>> taken;
             try {
                 taken = space.take(template, Lease.of(settings.lease()), Duration.ofSeconds(1));

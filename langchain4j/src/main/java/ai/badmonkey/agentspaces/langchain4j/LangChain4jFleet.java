@@ -26,6 +26,7 @@ import ai.badmonkey.agentspaces.langchain4j.model.FleetChatModel;
 import ai.badmonkey.agentspaces.langchain4j.model.FleetStreamingChatModel;
 import ai.badmonkey.agentspaces.langchain4j.model.ModelCatalog;
 import ai.badmonkey.agentspaces.langchain4j.model.ModelRequestRouter;
+import ai.badmonkey.agentspaces.agent.AgentSpaces;
 import ai.badmonkey.agentspaces.langchain4j.model.ModelServer;
 import ai.badmonkey.agentspaces.langchain4j.model.StreamChunkingPolicy;
 import ai.badmonkey.agentspaces.langchain4j.model.StreamRestartPolicy;
@@ -315,6 +316,25 @@ public final class LangChain4jFleet {
         participants.add(built);
         registrar.accept(built);
         return built;
+    }
+
+    /**
+     * Publishes signed {@code ModelCard}s for a server's models and ties them to its participation
+     * (srad/springai-callback-updates.md SCU-C-02, the parity of {@code agentspaces.springai.model-server.card.publish}):
+     * callers find the server by task, its {@code leave} withdraws the cards within a gossip round, and its
+     * {@code rejoin} publishes them again. Without it a LangChain4j server is reached by model name only.
+     *
+     * @param server  the server
+     * @param details what each card says about its model
+     * @return the publisher, refreshing the cards until closed
+     */
+    public ai.badmonkey.agentspaces.discovery.ModelCardPublisher modelCards(ModelServer server,
+                                                                            ai.badmonkey.agentspaces.discovery.ModelCardPublisher.Details details) {
+        AgentSpaces.GroupContext group = fleet.group();
+        ai.badmonkey.agentspaces.discovery.ModelCardPublisher publisher = new ai.badmonkey.agentspaces.discovery.ModelCardPublisher(
+                fleet.identity(), group.id(), group.discovery(), server.models(), details, null, group.clock());
+        server.cards(publisher);
+        return publisher;
     }
 
     /** One model served under one name. */
