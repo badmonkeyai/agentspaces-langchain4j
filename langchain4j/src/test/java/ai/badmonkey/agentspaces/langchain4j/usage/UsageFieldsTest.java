@@ -97,6 +97,27 @@ class UsageFieldsTest {
     }
 
     @Test
+    void aServedFleetCallCountsUnderTheCallersRun() {
+        // srad/springai-callback-updates.md D11: the run a ModelRequest names, bound by the model server
+        List<ModelUsage> recorded = new ArrayList<>();
+        FleetUsageListener listener = new FleetUsageListener(recorded::add, "peer-1");
+        ChatRequest request = ChatRequest.builder().messages(UserMessage.from("x")).modelName("m").build();
+        Map<Object, Object> attributes = new HashMap<>();
+        listener.onRequest(new ChatModelRequestContext(request, ModelProvider.OPEN_AI, attributes));
+        UsageAttribution.forRequest("peer-c/desk", "model-desk:e-1", () -> {
+            listener.onResponse(new ChatModelResponseContext(ChatResponse.builder().aiMessage(AiMessage.from("y"))
+                    .modelName("m").tokenUsage(new TokenUsage(3, 4, 7)).build(), request, ModelProvider.OPEN_AI,
+                    attributes));
+            return null;
+        });
+        assertThat(recorded).singleElement().satisfies(u -> {
+            assertThat(u.run()).isEqualTo("model-desk:e-1");
+            assertThat(u.requester()).isEqualTo("peer-c/desk");
+        });
+        assertThat(UsageAttribution.run()).isEmpty();
+    }
+
+    @Test
     void cacheCountsAreReadFromTheProvidersUsage() {
         assertThat(CacheTokens.read(new AnthropicLike())).isEqualTo(64);
         assertThat(CacheTokens.written(new AnthropicLike())).isEqualTo(16);

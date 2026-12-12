@@ -70,7 +70,9 @@ public class FleetUsageListener implements ChatModelListener {
                 value(usage.inputTokenCount()), value(usage.outputTokenCount()), value(usage.totalTokenCount()),
                 agent, peer, requested, CacheTokens.read(usage), CacheTokens.written(usage),
                 UsageAttribution.requester().orElse(""),
-                take.map(t -> t.agent().localName() + ":" + t.entryId()).orElse(""), millis,
+                // a served fleet model call counts under the caller's run (ModelRequest.run), not the server's take
+                UsageAttribution.run().orElseGet(() -> take.map(t -> t.agent().localName() + ":" + t.entryId())
+                        .orElse("")), millis,
                 response.id() == null ? "" : response.id()));
     }
 

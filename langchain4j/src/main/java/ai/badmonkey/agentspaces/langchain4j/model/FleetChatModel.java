@@ -273,7 +273,8 @@ public class FleetChatModel implements ChatModel {
         String model = parameters != null && parameters.modelName() != null && !parameters.modelName().isBlank()
                 ? parameters.modelName() : defaultModel;
         return new ModelRequest(UUID.randomUUID().toString(), model, WireMapping.toWire(chatRequest.messages()),
-                WireMapping.toWire(parameters), WireMapping.toolDefinitions(chatRequest), stream, requester);
+                WireMapping.toWire(parameters), WireMapping.toolDefinitions(chatRequest), stream, requester,
+                ai.badmonkey.agentspaces.langchain4j.usage.UsageAttribution.takeRun());
     }
 
     private Optional<ModelResponse> await(CompletableFuture<ModelResponse> answer,
