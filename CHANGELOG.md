@@ -2,8 +2,9 @@
 
 What changed in the plain-Java runtime and the LangChain4j integration, newest first. The Java core's history is in `docs/dvit/CHANGELOG.md` of the AgentSpaces workspace.
 
-## Unreleased
+## Unreleased: 0.8.0
 
+- **`fetch_fleet_data` reads typed items (SPEC §6.1a; srad/a2ui-remix.md §10.11).** As in Spring AI: a card that lists `items` in `results` is read typed from its issuer (`FleetDiscoveryTools.preferItems`), and the tool returns `schema` and `items`. `DiscoveryToolsTest` serves a declared `@AssetQuery(typed = true)` source across two fleet runtimes.
 - `CrossJvmInteropTest` gains a reasoning case: a model in the worker JVM thinks and signs, and the signature crosses into the orchestrator JVM and back on the next turn.
 
 - **A user message's content order crosses the wire** (spring-ai-2.md §10.3): contents the flat view would misorder (a second text, or a text after an image) also travel as ordered text and media parts, and come back in that order.
