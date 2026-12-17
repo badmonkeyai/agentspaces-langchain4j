@@ -40,6 +40,12 @@ class SettingsAndClasspathTest {
         assertThat(s.discoveryTools().agents()).isTrue();
         assertThat(s.discoveryTools().assets()).isFalse();
         assertThat(s.discoveryTools().timeout()).isEqualTo(Duration.ofSeconds(5));
+        // srad/a2ui-remix.md §6.8, Phase C decision 2: typed results are checked unless the key turns it off
+        assertThat(s.discoveryTools().checkSchemas()).isTrue();
+        assertThat(LangChain4jSettings.from(Map.of("discovery-tools", Map.of("check-schemas", false)))
+                .discoveryTools().checkSchemas()).isFalse();
+        assertThat(LangChain4jSettings.DiscoveryTools.all().withCheckSchemas(false).withTimeout(Duration.ofSeconds(1))
+                .checkSchemas()).as("the withers keep it").isFalse();
         assertThat(s.takeLease().enabled()).isTrue();
         assertThat(s.takeLease().streamRenewInterval()).isEqualTo(Duration.ofSeconds(2));
         assertThat(s.memory().enabled()).isTrue();

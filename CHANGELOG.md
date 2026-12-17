@@ -4,6 +4,7 @@ What changed in the plain-Java runtime and the LangChain4j integration, newest f
 
 ## Unreleased: 0.8.0
 
+- **`fetch_fleet_data` checks typed results by default (srad/a2ui-remix.md §6.8, Phase C decision 2).** As in Spring AI: schema cards resolved through the group's discovery, `SchemaCards.check` applied, a result that fails refused (`untrusted-result`) and an item that fails left out. `DiscoveryTools.withCheckSchemas(false)` (key `discovery-tools.check-schemas`) opts out.
 - **`fetch_fleet_data` reads typed items (SPEC §6.1a; srad/a2ui-remix.md §10.11).** As in Spring AI: a card that lists `items` in `results` is read typed from its issuer (`FleetDiscoveryTools.preferItems`), and the tool returns `schema` and `items`. `DiscoveryToolsTest` serves a declared `@AssetQuery(typed = true)` source across two fleet runtimes.
 - `CrossJvmInteropTest` gains a reasoning case: a model in the worker JVM thinks and signs, and the signature crosses into the orchestrator JVM and back on the next turn.
 

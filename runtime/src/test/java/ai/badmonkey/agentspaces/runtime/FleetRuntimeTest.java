@@ -147,8 +147,11 @@ class FleetRuntimeTest {
             for (String group : runtime.spaces().groupNames()) {
                 assertThat(runtime.gates().gate(group)).as("the gate of group %s", group).isNotNull();
                 assertThat(runtime.gates().gate(group).required().get("refunds")).containsExactlyInAnyOrder("Refund", "Payout");
-                assertThat(runtime.gates().gate(group).approvalVerifier())
-                        .isInstanceOf(ai.badmonkey.agentspaces.connect.hitl.HitlApprovalVerifier.class);
+                assertThat(runtime.gates().gate(group).approvalVerifier()).isInstanceOfSatisfying(
+                        ai.badmonkey.agentspaces.constraints.ApprovalVerifier.ByApprover.class, v -> {
+                            assertThat(v.desks()).isInstanceOf(ai.badmonkey.agentspaces.connect.hitl.HitlApprovalVerifier.class);
+                            assertThat(v.roles()).isInstanceOf(ai.badmonkey.agentspaces.connect.hitl.RoleApprovalVerifier.class);
+                        });
             }
         }
         try (FleetRuntime runtime = FleetRuntime.start(PropertiesLoader.flat(Fleets.fleet(Fleets.freePort(), 0)))) {

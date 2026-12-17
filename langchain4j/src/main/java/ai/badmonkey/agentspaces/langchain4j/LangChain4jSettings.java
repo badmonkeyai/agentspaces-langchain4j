@@ -80,12 +80,22 @@ public record LangChain4jSettings(DiscoveryTools discoveryTools, TakeLease takeL
         PRICE
     }
 
-    /** The three discovery tools, each off by default, and their limits. */
+    /**
+     * The three discovery tools, each off by default, and their limits. {@code checkSchemas} (on by default) checks the typed
+     * results the data tool reads against their schema cards (srad/a2ui-remix.md §6.8, Phase C decision 2); off returns them
+     * as they came.
+     */
     public record DiscoveryTools(boolean agents, boolean assets, boolean data, String dataSpace, Duration timeout,
-                                 int maxResultChars) {
+                                 int maxResultChars, boolean checkSchemas) {
         public DiscoveryTools {
             Objects.requireNonNull(dataSpace, "dataSpace");
             Objects.requireNonNull(timeout, "timeout");
+        }
+
+        /** The tools with typed results checked (the default). */
+        public DiscoveryTools(boolean agents, boolean assets, boolean data, String dataSpace, Duration timeout,
+                              int maxResultChars) {
+            this(agents, assets, data, dataSpace, timeout, maxResultChars, true);
         }
 
         public static DiscoveryTools defaults() {
@@ -102,34 +112,39 @@ public record LangChain4jSettings(DiscoveryTools discoveryTools, TakeLease takeL
         }
 
         public DiscoveryTools withAgents(boolean on) {
-            return new DiscoveryTools(on, assets, data, dataSpace, timeout, maxResultChars);
+            return new DiscoveryTools(on, assets, data, dataSpace, timeout, maxResultChars, checkSchemas);
         }
 
         public DiscoveryTools withAssets(boolean on) {
-            return new DiscoveryTools(agents, on, data, dataSpace, timeout, maxResultChars);
+            return new DiscoveryTools(agents, on, data, dataSpace, timeout, maxResultChars, checkSchemas);
         }
 
         public DiscoveryTools withData(boolean on) {
-            return new DiscoveryTools(agents, assets, on, dataSpace, timeout, maxResultChars);
+            return new DiscoveryTools(agents, assets, on, dataSpace, timeout, maxResultChars, checkSchemas);
         }
 
         public DiscoveryTools withDataSpace(String space) {
-            return new DiscoveryTools(agents, assets, data, space, timeout, maxResultChars);
+            return new DiscoveryTools(agents, assets, data, space, timeout, maxResultChars, checkSchemas);
         }
 
         public DiscoveryTools withTimeout(Duration value) {
-            return new DiscoveryTools(agents, assets, data, dataSpace, value, maxResultChars);
+            return new DiscoveryTools(agents, assets, data, dataSpace, value, maxResultChars, checkSchemas);
+        }
+
+        /** Turns the check of typed results off or on (srad/a2ui-remix.md §6.8, Phase C decision 2). */
+        public DiscoveryTools withCheckSchemas(boolean on) {
+            return new DiscoveryTools(agents, assets, data, dataSpace, timeout, maxResultChars, on);
         }
 
         public DiscoveryTools withMaxResultChars(int value) {
-            return new DiscoveryTools(agents, assets, data, dataSpace, timeout, value);
+            return new DiscoveryTools(agents, assets, data, dataSpace, timeout, value, checkSchemas);
         }
 
         static DiscoveryTools from(Props p) {
             DiscoveryTools d = defaults();
             DiscoveryTools out = new DiscoveryTools(p.bool("agents", d.agents), p.bool("assets", d.assets),
                     p.bool("data", d.data), p.string("data-space", d.dataSpace), p.duration("timeout", d.timeout),
-                    p.integer("max-result-chars", d.maxResultChars));
+                    p.integer("max-result-chars", d.maxResultChars), p.bool("check-schemas", d.checkSchemas));
             p.rejectUnknown();
             return out;
         }
