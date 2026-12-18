@@ -103,4 +103,35 @@ class FleetRuntimeWarrantsTest {
                     .as("and the founder agrees").isTrue();
         }
     }
+
+    private static ai.badmonkey.agentspaces.api.warrants.RoleGrant signed(PeerIdentity signer,
+            ai.badmonkey.agentspaces.common.id.GroupId group, PeerIdentity to, List<String> roles) {
+        Instant now = Instant.now();
+        ai.badmonkey.agentspaces.api.warrants.RoleGrant unsigned = new ai.badmonkey.agentspaces.api.warrants.RoleGrant(1, group,
+                WarrantRules.peerSubject(to.peerId()), roles, 1, 1,
+                new ai.badmonkey.agentspaces.common.hlc.HlcTimestamp(now.toEpochMilli(), 0, signer.peerId().value()), now,
+                now.plus(WarrantRules.DEFAULT_GRANT_LIFETIME), signer.peerId(), signer.rawPublicKey(), null);
+        return unsigned.withSig(signer.sign(unsigned.signingBytes()));
+    }
+
+    /** srad/warrants-parity.md WP-G-02, WP-T-02: an application's grant source carries the peer's grants into the group. */
+    @Test
+    @Timeout(90)
+    void anApplicationsGrantSourceCarriesThePeersGrantsIntoTheGroup() throws Exception {
+        PeerIdentity founder = PeerIdentity.generate();
+        PeerIdentity member = PeerIdentity.generate();
+        String document = document(founder);
+        int founderPort = Fleets.freePort();
+        try (FleetRuntime f = FleetRuntime.builder(PropertiesLoader.flat(warranted(founderPort, 0, document)))
+                .identity(founder).start()) {
+            GroupWarrants warrants = f.spaces().group("it-fleet").warrants().orElseThrow();
+            var grant = signed(founder, f.spaces().group("it-fleet").runtime().id(), member, List.of("observer"));
+            try (FleetRuntime m = FleetRuntime.builder(PropertiesLoader.flat(warranted(Fleets.freePort(), founderPort, document)))
+                    .identity(member).grantSource(group -> List.of(grant)).start()) {
+                assertThat(await(Duration.ofSeconds(30), () -> warrants.roles(member.agent("app")).contains("observer")))
+                        .as("the founder counts the grant the member's source carried in its hint").isTrue();
+                assertThat(m.spaces().group("it-fleet").warrants().orElseThrow().publishedHint()).isNotNull();
+            }
+        }
+    }
 }

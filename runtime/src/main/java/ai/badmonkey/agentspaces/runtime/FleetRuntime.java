@@ -101,6 +101,7 @@ public final class FleetRuntime implements AutoCloseable {
         AgentSpacesAutoConfiguration wiring = new AgentSpacesAutoConfiguration();
         java.util.Map<String, List<ai.badmonkey.agentspaces.content.PieceStore>> stores = java.util.Map.copyOf(builder.pieceStores);
         wiring.pieceStores(group -> stores.getOrDefault(group, List.of()));
+        wiring.grantSources(builder.grantSources); // WP-G-02: as the starter's GrantSource beans
         this.clock = builder.clock != null ? builder.clock : wiring.agentSpacesClock();
         this.identity = builder.identity != null ? builder.identity : wiring.agentSpacesIdentity(properties);
         // the one time source (srad/agentspaces-event-loop.md EL-C-06): a TimeSource given to the builder, such as
@@ -454,6 +455,7 @@ public final class FleetRuntime implements AutoCloseable {
         private final AgentSpacesProperties properties;
         private final List<FleetParticipant> participants = new ArrayList<>();
         private final List<BeaconLocator> locators = new ArrayList<>();
+        private final List<ai.badmonkey.agentspaces.peering.warrants.GrantSource> grantSources = new ArrayList<>();
         private BootstrapChainFactory chains;
         private DnsResolver dnsResolver;
         private Embedder embedder;
@@ -471,6 +473,17 @@ public final class FleetRuntime implements AutoCloseable {
         /** Adds a locator, in registration order; the core filters it by group. */
         public Builder locator(BeaconLocator locator) {
             locators.add(Objects.requireNonNull(locator, "locator"));
+            return this;
+        }
+
+        /**
+         * Adds a source of this peer's own role grants for warranted groups, in registration order, after the configured
+         * {@code authz.grant} (srad/authorization.md AZ-J-02; srad/warrants-parity.md WP-G-02, as Spring's
+         * {@code GrantSource} beans). The source is asked before the group is joined, so the first write is judged with
+         * the grants.
+         */
+        public Builder grantSource(ai.badmonkey.agentspaces.peering.warrants.GrantSource source) {
+            grantSources.add(Objects.requireNonNull(source, "source"));
             return this;
         }
 
