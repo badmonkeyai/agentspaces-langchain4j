@@ -123,7 +123,7 @@ The [documents](docs/README.md) add the rest: fleet tools as a LangChain4j `Tool
 
 ## Add it to your build
 
-The quick start's first step is the whole build: `ai.badmonkey.agentspaces:agentspaces-langchain4j:0.6.0` from Maven Central, a LangChain4j model, and `jackson-dataformat-yaml`, which the runtime uses to read its configuration. [About agentspaces-langchain4j](docs/about.md) lists the two artifacts, and [Layout](docs/layout.md) the modules.
+The quick start's first step is the whole build: `ai.badmonkey.agentspaces:agentspaces-langchain4j:0.8.0` from Maven Central, a LangChain4j model, and `jackson-dataformat-yaml`, which the runtime uses to read its configuration. [About agentspaces-langchain4j](docs/about.md) lists the two artifacts, and [Layout](docs/layout.md) the modules.
 
 ## Where to read next
 
