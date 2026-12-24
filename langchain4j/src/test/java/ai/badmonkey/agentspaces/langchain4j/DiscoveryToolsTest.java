@@ -86,7 +86,7 @@ class DiscoveryToolsTest {
                 assertThat(Fleets.await(Duration.ofSeconds(30), () ->
                         tools.listFleetAssets("customer orders", 5).contains("\"asset\":\"orders\""))).isTrue();
                 assertThat(tools.fetchFleetData("orders", Map.of())).contains("\"sku\":\"widget\"").contains("\"fromCache\":false");
-                // review drift (srad/a2ui-remix.md §10.11): a card that lists results=items is read typed
+                // a card that lists results=items is read typed (SPEC §6.1a)
                 assertThat(Fleets.await(Duration.ofSeconds(30), () ->
                         tools.listFleetAssets("trading positions", 5).contains("\"asset\":\"positions\""))).isTrue();
                 assertThat(tools.fetchFleetData("positions", Map.of())).contains("\"items\"", "\"key\":\"p-1\"",

@@ -82,7 +82,7 @@ public record LangChain4jSettings(DiscoveryTools discoveryTools, TakeLease takeL
 
     /**
      * The three discovery tools, each off by default, and their limits. {@code checkSchemas} (on by default) checks the typed
-     * results the data tool reads against their schema cards (srad/a2ui-remix.md §6.8, Phase C decision 2); off returns them
+     * results the data tool reads against their schema cards (SPEC §6.1a, "Resolving and trust"); off returns them
      * as they came.
      */
     public record DiscoveryTools(boolean agents, boolean assets, boolean data, String dataSpace, Duration timeout,
@@ -131,7 +131,7 @@ public record LangChain4jSettings(DiscoveryTools discoveryTools, TakeLease takeL
             return new DiscoveryTools(agents, assets, data, dataSpace, value, maxResultChars, checkSchemas);
         }
 
-        /** Turns the check of typed results off or on (srad/a2ui-remix.md §6.8, Phase C decision 2). */
+        /** Turns the check of typed results off or on (the explicit opt-out of SPEC §6.1a). */
         public DiscoveryTools withCheckSchemas(boolean on) {
             return new DiscoveryTools(agents, assets, data, dataSpace, timeout, maxResultChars, on);
         }
